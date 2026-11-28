@@ -8,8 +8,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val TIME_FORMATTER = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.getDefault())
+private val MONTH_DAY_FORMATTER = DateTimeFormatter.ofPattern("MM-dd", Locale.getDefault())
 private val DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.getDefault())
 private val FULL_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+private val HOUR_MINUTE_FORMATTER = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+private val YEAR_MONTH_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM", Locale.getDefault())
 
 fun BigDecimal.money(scale: Int = 2): String =
     setScale(scale, RoundingMode.HALF_UP).toPlainString()
@@ -62,5 +65,19 @@ fun formatTime(millis: Long, pattern: String = "MM-dd HH:mm"): String {
 }
 
 fun formatDate(millis: Long): String = formatTime(millis, "yyyy-MM-dd")
+
+fun formatMonthDay(millis: Long): String = Instant.ofEpochMilli(millis)
+    .atZone(ZoneId.systemDefault())
+    .format(MONTH_DAY_FORMATTER)
+
+fun formatHourMinute(millis: Long): String = Instant.ofEpochMilli(millis)
+    .atZone(ZoneId.systemDefault())
+    .format(HOUR_MINUTE_FORMATTER)
+
+fun formatYearMonth(millis: Long): String = Instant.ofEpochMilli(millis)
+    .atZone(ZoneId.systemDefault())
+    .format(YEAR_MONTH_FORMATTER)
+
+fun formatDateTime(millis: Long): String = formatDate(millis) + " " + formatHourMinute(millis)
 
 fun formatFullTime(millis: Long): String = formatTime(millis, "yyyy-MM-dd HH:mm:ss")

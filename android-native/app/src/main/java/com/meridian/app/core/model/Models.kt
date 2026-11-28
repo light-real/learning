@@ -47,6 +47,37 @@ enum class MarginMode {
     val label: String get() = if (this == ISOLATED) "逐仓" else "全仓"
 }
 
+/** 合约标的类别。Binance 用 underlyingType 区分币圈和 TradFi 标的。 */
+enum class SymbolCategory(val label: String) {
+    CRYPTO("币圈"),
+    US_STOCK("美股"),
+    HK_STOCK("港股"),
+    KR_STOCK("韩股"),
+    CN_STOCK("中国"),
+    COMMODITY("商品"),
+    PREMARKET("盘前"),
+    FX("外汇"),
+    OTHER("TradFi"),
+    ;
+
+    companion object {
+        /** 只有 TRADIFI_PERPETUAL 才按传统金融标的分类，其余都视为币圈合约。 */
+        fun of(contractType: String?, underlyingType: String?): SymbolCategory {
+            if (!contractType.equals("TRADIFI_PERPETUAL", ignoreCase = true)) return CRYPTO
+            return when (underlyingType?.uppercase()) {
+                "EQUITY" -> US_STOCK
+                "HK_EQUITY" -> HK_STOCK
+                "KR_EQUITY" -> KR_STOCK
+                "CN_EQUITY" -> CN_STOCK
+                "COMMODITY" -> COMMODITY
+                "PREMARKET" -> PREMARKET
+                "FX" -> FX
+                else -> OTHER
+            }
+        }
+    }
+}
+
 data class SymbolInfo(
     val symbol: String,
     val baseAsset: String,
@@ -56,6 +87,7 @@ data class SymbolInfo(
     val minNotional: BigDecimal = BigDecimal("5"),
     val tickSize: BigDecimal = BigDecimal("0.01"),
     val stepSize: BigDecimal = BigDecimal("0.001"),
+    val category: SymbolCategory = SymbolCategory.CRYPTO,
 ) {
     val displayName: String get() = baseAsset
 
@@ -82,6 +114,18 @@ data class Ticker(
     val highPrice: BigDecimal,
     val lowPrice: BigDecimal,
     val quoteVolume: BigDecimal,
+)
+
+/** 一根 K 线。openTime / closeTime 是 Binance 返回的毫秒时间戳。 */
+data class Kline(
+    val openTime: Long,
+    val open: BigDecimal,
+    val high: BigDecimal,
+    val low: BigDecimal,
+    val close: BigDecimal,
+    val volume: BigDecimal,
+    val closeTime: Long,
+    val isClosed: Boolean,
 )
 
 data class BookLevel(

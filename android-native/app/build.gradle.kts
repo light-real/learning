@@ -30,8 +30,8 @@ android {
         applicationId = "com.meridian.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 14
+        versionName = "1.0.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -42,6 +42,7 @@ android {
         buildConfigField("String", "BINANCE_WS_URL", "\"wss://fstream.binance.com\"")
         buildConfigField("String", "A_SHARE_API_URL", "\"https://gbrilliant.xyz/a-share\"")
         buildConfigField("String", "TRADE_SYNC_URL", "\"https://gbrilliant.xyz/trading/sync.php\"")
+        buildConfigField("String", "AI_INSIGHT_URL", "\"https://gbrilliant.xyz/meridian-ai\"")
         buildConfigField("String", "TRADE_SYNC_TOKEN", "\"${localProp("TRADE_SYNC_TOKEN")}\"")
     }
 
@@ -136,6 +137,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.coil.compose)
+    implementation(libs.lightweightcharts)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

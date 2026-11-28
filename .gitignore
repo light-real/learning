@@ -27,6 +27,7 @@ keystore.properties
 # Build outputs / archives
 *.apk
 *.aab
-# 根目录的正式发布包随仓库分发
-!Meridian-*-release.apk
+# 正式发布包不随仓库分发：服务器和 dist/ 各有一份，归档靠 release 页
+# 本地发布产物（APK + update.json + 下载页），服务器上另有一份
+/dist/
 __MACOSX/

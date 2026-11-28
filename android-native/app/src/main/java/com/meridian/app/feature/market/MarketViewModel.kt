@@ -7,7 +7,9 @@ import com.meridian.app.core.data.market.MarketDataHub
 import com.meridian.app.core.data.repository.AccountRepository
 import com.meridian.app.core.data.repository.FavoritesRepository
 import com.meridian.app.core.data.repository.MarketRepository
+import com.meridian.app.core.data.settings.SettingsStore
 import com.meridian.app.core.model.Account
+import com.meridian.app.core.model.SymbolCategory
 import com.meridian.app.core.model.SymbolInfo
 import com.meridian.app.core.model.Ticker
 import java.math.BigDecimal
@@ -25,6 +27,14 @@ data class MarketRow(
     val favorite: Boolean,
 )
 
+/** 「全部」里的类别筛选：美股和币圈分开看，其余传统金融归到「其他」。 */
+enum class MarketCategoryFilter(val label: String) {
+    ALL("全部"),
+    CRYPTO("币圈"),
+    US_STOCK("美股"),
+    OTHER("其他"),
+}
+
 data class MarketUiState(
     val loading: Boolean = true,
     val symbols: List<SymbolInfo> = emptyList(),
@@ -32,7 +42,9 @@ data class MarketUiState(
     val display: List<MarketRow> = emptyList(),
     val favorites: List<String> = emptyList(),
     val tab: Int = 0,
+    val categoryFilter: MarketCategoryFilter = MarketCategoryFilter.ALL,
     val query: String = "",
+    val searchHistory: List<String> = emptyList(),
     val searchVisible: Boolean = false,
     val account: Account = Account(AppConstants.INITIAL_CASH, AppConstants.INITIAL_CASH),
     val marks: Map<String, BigDecimal> = emptyMap(),
@@ -45,9 +57,12 @@ class MarketViewModel(
     private val accountRepository: AccountRepository,
     private val favoritesRepository: FavoritesRepository,
     private val marketDataHub: MarketDataHub,
+    private val settingsStore: SettingsStore,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(MarketUiState())
+    private val _uiState = MutableStateFlow(
+        MarketUiState(searchHistory = settingsStore.contractSearchHistory()),
+    )
     val uiState: StateFlow<MarketUiState> = _uiState.asStateFlow()
 
     private val symbolsFlow = MutableStateFlow<List<SymbolInfo>>(emptyList())
@@ -110,6 +125,11 @@ class MarketViewModel(
         recompute()
     }
 
+    fun setCategoryFilter(filter: MarketCategoryFilter) {
+        _uiState.update { it.copy(categoryFilter = filter) }
+        recompute()
+    }
+
     fun onQueryChange(query: String) {
         _uiState.update { it.copy(query = query) }
         recompute()
@@ -121,6 +141,21 @@ class MarketViewModel(
             val matches = _uiState.value.display.take(20).map { it.info.symbol }
             if (matches.isNotEmpty()) refreshTickers(matches)
         }
+    }
+
+    /** 用户提交或点开搜索结果时记一条历史。 */
+    fun recordSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        settingsStore.addContractSearchHistory(clean)
+        _uiState.update {
+            it.copy(searchHistory = settingsStore.contractSearchHistory())
+        }
+    }
+
+    fun clearSearchHistory() {
+        settingsStore.clearContractSearchHistory()
+        _uiState.update { it.copy(searchHistory = emptyList()) }
     }
 
     fun toggleSearch() {
@@ -166,10 +201,28 @@ class MarketViewModel(
         } else {
             state.symbols
         }
-        val filtered = if (query.isEmpty()) {
-            source
+        // 类别筛选只在「全部」的浏览列表生效；搜索和自选始终展示完整结果。
+        val categorized = if (query.isEmpty() && state.tab == 1) {
+            when (state.categoryFilter) {
+                MarketCategoryFilter.ALL -> source
+                MarketCategoryFilter.CRYPTO -> source.filter {
+                    it.category == SymbolCategory.CRYPTO
+                }
+                MarketCategoryFilter.US_STOCK -> source.filter {
+                    it.category == SymbolCategory.US_STOCK
+                }
+                MarketCategoryFilter.OTHER -> source.filter {
+                    it.category != SymbolCategory.CRYPTO &&
+                        it.category != SymbolCategory.US_STOCK
+                }
+            }
         } else {
-            source.filter {
+            source
+        }
+        val filtered = if (query.isEmpty()) {
+            categorized
+        } else {
+            categorized.filter {
                 it.symbol.contains(query) || it.baseAsset.contains(query)
             }
         }

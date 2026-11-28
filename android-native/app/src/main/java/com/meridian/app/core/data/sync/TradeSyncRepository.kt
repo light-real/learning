@@ -7,6 +7,17 @@ import com.meridian.app.core.data.repository.AShareAccountRepository
 import com.meridian.app.core.data.repository.AShareMarketRepository
 import com.meridian.app.core.data.repository.AccountRepository
 import com.meridian.app.core.data.settings.SettingsStore
+import com.meridian.app.core.model.AShareAccount
+import com.meridian.app.core.model.AShareHolding
+import com.meridian.app.core.model.AShareSide
+import com.meridian.app.core.model.AShareTrade
+import com.meridian.app.core.model.Account
+import com.meridian.app.core.model.LimitOrder
+import com.meridian.app.core.model.MarginMode
+import com.meridian.app.core.model.Position
+import com.meridian.app.core.model.Side
+import com.meridian.app.core.model.Trade
+import com.meridian.app.core.model.TradeType
 import java.math.BigDecimal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
@@ -73,6 +84,14 @@ class TradeSyncRepository(
                 if (pending.value) syncNow()
             }
         }
+
+        // 兜底心跳：即使没有新成交 / 新结算，也每 15 分钟上传一次最新快照（含未实现盈亏）。
+        scope.launch {
+            while (isActive) {
+                delay(15 * 60_000L)
+                syncNow()
+            }
+        }
     }
 
     fun requestSync() {
@@ -101,6 +120,23 @@ class TradeSyncRepository(
         }.onFailure {
             pending.value = true
         }
+    }
+
+    /**
+     * 用服务器上最近一份快照覆盖本机的合约账户和 A 股账户。
+     * 危险操作，调用方（「我的」页的恢复入口）需要先让用户确认。
+     */
+    suspend fun restoreFromServer(): Result<Unit> = runCatching {
+        if (BuildConfig.TRADE_SYNC_TOKEN.isBlank()) {
+            error("未配置同步 token")
+        }
+        val body = httpClient.get(
+            url = BuildConfig.TRADE_SYNC_URL,
+            headers = mapOf("X-Meridian-Token" to BuildConfig.TRADE_SYNC_TOKEN),
+        )
+        val snapshot = json.decodeFromString<TradeSyncSnapshot>(body)
+        accountRepository.restoreFromSnapshot(snapshot.contract.toAccountModel())
+        aShareAccountRepository.restoreFromSnapshot(snapshot.aShare.toAShareModel())
     }
 
     private suspend fun buildSnapshot(): TradeSyncSnapshot {
@@ -143,7 +179,7 @@ class TradeSyncRepository(
                 note = order.note,
             )
         }
-        val contractTrades = contract.trades.take(MAX_TRADES).map { trade ->
+        val contractTrades = contract.trades.take(MAX_CONTRACT_TRADES).map { trade ->
             ContractTradeSync(
                 id = trade.id,
                 symbol = trade.symbol,
@@ -194,7 +230,7 @@ class TradeSyncRepository(
                 unrealizedPnlPercent = holding.unrealizedPnlPercent(price).toPlainString(),
             )
         }
-        val aShareTrades = aShare.trades.take(MAX_TRADES).map { trade ->
+        val aShareTrades = aShare.trades.take(MAX_ASHARE_TRADES).map { trade ->
             AShareTradeSync(
                 id = trade.id,
                 symbol = trade.symbol,
@@ -239,6 +275,104 @@ class TradeSyncRepository(
     }
 
     private companion object {
-        const val MAX_TRADES = 500
+        /** 合约本地最多留 1000 条，备份也按这个上限传，恢复时不额外丢记录。 */
+        const val MAX_CONTRACT_TRADES = 1000
+
+        /** A 股本地历史是 500 条。 */
+        const val MAX_ASHARE_TRADES = 500
     }
 }
+
+// ---- 服务器快照 → 本地模型（恢复用） ----
+
+private fun ContractSyncSnapshot.toAccountModel(): Account = Account(
+    cash = cash.toBigDecimal(),
+    initialCash = initialCash.toBigDecimalOrNull() ?: cash.toBigDecimal(),
+    positions = positions.map { it.toModel() },
+    trades = trades.map { it.toModel() },
+    limitOrders = limitOrders.map { it.toModel() },
+)
+
+private fun ContractPositionSync.toModel(): Position = Position(
+    id = id,
+    symbol = symbol,
+    baseAsset = baseAsset,
+    side = Side.valueOf(side),
+    quantity = quantity.toBigDecimal(),
+    entryPrice = entryPrice.toBigDecimal(),
+    margin = margin.toBigDecimal(),
+    leverage = leverage,
+    liquidationPrice = liquidationPrice.toBigDecimal(),
+    openedAt = openedAt,
+    marginMode = MarginMode.valueOf(marginMode),
+    takeProfitPrice = takeProfitPrice?.toBigDecimal(),
+    stopLossPrice = stopLossPrice?.toBigDecimal(),
+)
+
+private fun ContractLimitOrderSync.toModel(): LimitOrder = LimitOrder(
+    id = id,
+    symbol = symbol,
+    baseAsset = baseAsset,
+    side = Side.valueOf(side),
+    notional = notional.toBigDecimal(),
+    limitPrice = limitPrice.toBigDecimal(),
+    leverage = leverage,
+    marginMode = MarginMode.valueOf(marginMode),
+    takeProfitPrice = takeProfitPrice?.toBigDecimal(),
+    stopLossPrice = stopLossPrice?.toBigDecimal(),
+    createdAt = createdAt,
+    frozenCash = frozenCash.toBigDecimal(),
+    note = note,
+)
+
+private fun ContractTradeSync.toModel(): Trade = Trade(
+    id = id,
+    symbol = symbol,
+    baseAsset = baseAsset,
+    side = Side.valueOf(side),
+    type = TradeType.valueOf(type),
+    quantity = quantity.toBigDecimal(),
+    price = price.toBigDecimal(),
+    entryPrice = entryPrice?.toBigDecimal(),
+    margin = margin.toBigDecimal(),
+    leverage = leverage,
+    fee = fee.toBigDecimal(),
+    pnl = pnl?.toBigDecimal(),
+    openedAt = openedAt,
+    createdAt = createdAt,
+    positionId = positionId,
+    note = note,
+)
+
+private fun AShareSyncSnapshot.toAShareModel(): AShareAccount = AShareAccount(
+    cash = cash.toBigDecimal(),
+    initialCash = initialCash.toBigDecimalOrNull() ?: cash.toBigDecimal(),
+    lastSettlementDate = lastSettlementDate,
+    holdings = holdings.map { it.toModel() },
+    trades = trades.map { it.toModel() },
+)
+
+private fun AShareHoldingSync.toModel(): AShareHolding = AShareHolding(
+    symbol = symbol,
+    name = name,
+    secid = secid,
+    quantity = quantity,
+    availableQuantity = availableQuantity,
+    avgCost = avgCost.toBigDecimal(),
+)
+
+private fun AShareTradeSync.toModel(): AShareTrade = AShareTrade(
+    id = id,
+    symbol = symbol,
+    name = name,
+    side = AShareSide.valueOf(side),
+    quantity = quantity,
+    price = price.toBigDecimal(),
+    amount = amount.toBigDecimal(),
+    commission = commission.toBigDecimal(),
+    stampDuty = stampDuty.toBigDecimal(),
+    transferFee = transferFee.toBigDecimal(),
+    realizedPnl = realizedPnl?.toBigDecimalOrNull(),
+    createdAt = createdAt,
+    note = note,
+)

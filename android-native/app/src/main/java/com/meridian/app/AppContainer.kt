@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.meridian.app.core.data.insight.AiLevelsRepository
+import com.meridian.app.core.data.insight.InsightCacheRepository
+import com.meridian.app.core.data.insight.InsightRepository
+import com.meridian.app.core.data.insight.NewsNotifier
 import com.meridian.app.core.data.local.MeridianDatabase
 import com.meridian.app.core.data.market.MarketDataHub
 import com.meridian.app.core.data.network.BinanceApi
@@ -23,6 +27,7 @@ import com.meridian.app.core.data.session.SessionStore
 import com.meridian.app.core.data.settings.SettingsStore
 import com.meridian.app.core.data.supabase.SupabaseClient
 import com.meridian.app.core.data.sync.TradeSyncRepository
+import com.meridian.app.core.update.UpdateManager
 import com.meridian.app.service.MonitorService
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -151,6 +156,42 @@ private val MIGRATION_6_7 = object : Migration(6, 7) {
     }
 }
 
+/** 资产曲线采样表。 */
+private val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `equity_snapshots` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `timestamp` INTEGER NOT NULL,
+                `equity` TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_equity_snapshots_timestamp` " +
+                "ON `equity_snapshots` (`timestamp`)",
+        )
+    }
+}
+
+/** AI 研判快照表：冷启动时先展示上次结果。 */
+private val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `insight_advice` (
+                `symbol` TEXT NOT NULL,
+                `advice` TEXT NOT NULL,
+                `position` TEXT NOT NULL,
+                `savedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`symbol`)
+            )
+            """.trimIndent(),
+        )
+    }
+}
+
 class AppContainer(context: Context) {
 
     private val appContext = context.applicationContext
@@ -207,6 +248,9 @@ class AppContainer(context: Context) {
 
     val marketRepository = MarketRepository(binanceApi, streamClient)
 
+    val insightRepository = InsightRepository(httpClient, json, binanceApi)
+    val aiLevelsRepository = AiLevelsRepository()
+
     private val eastmoneyAShareApi = EastmoneyAShareApi(httpClient)
     val aShareMarketRepository = AShareMarketRepository(eastmoneyAShareApi)
 
@@ -222,8 +266,13 @@ class AppContainer(context: Context) {
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
+            MIGRATION_7_8,
+            MIGRATION_8_9,
         )
         .build()
+
+    /** AI 研判的本地快照，冷启动时先渲染上次结果。 */
+    val insightCacheRepository = InsightCacheRepository(database.insightAdviceDao(), json)
 
     private val cloudMapper = CloudMapper()
 
@@ -261,12 +310,26 @@ class AppContainer(context: Context) {
         supabase = supabase,
     )
 
+    val updateManager = UpdateManager(appContext, appScope)
+
+    private val newsNotifier = NewsNotifier(
+        context = appContext,
+        insightRepository = insightRepository,
+        favoritesRepository = favoritesRepository,
+        aShareFavoritesRepository = aShareFavoritesRepository,
+        marketRepository = marketRepository,
+        aShareMarketRepository = aShareMarketRepository,
+        settingsStore = settingsStore,
+        scope = appScope,
+    )
+
     val hasSession: Boolean get() = sessionStore.current != null
     val shouldStartAtMarket: Boolean get() = sessionStore.current != null || settingsStore.isGuest
 
     init {
         marketDataHub.start()
         tradeSyncRepository.start()
+        newsNotifier.start()
 
         // 每 60 秒检查一次资金费结算。资金费 8 小时一次，这个频率足够。
         appScope.launch {

@@ -2,10 +2,12 @@ package com.meridian.app.core.data.repository
 
 import androidx.room.withTransaction
 import com.meridian.app.core.AppConstants
+import com.meridian.app.core.data.local.EquitySnapshotEntity
 import com.meridian.app.core.data.local.MeridianDatabase
 import com.meridian.app.core.data.local.toEntity
 import com.meridian.app.core.data.local.toModel
 import com.meridian.app.core.data.supabase.SupabaseClient
+import com.meridian.app.core.domain.EquityPoint
 import com.meridian.app.core.domain.TradingEngine
 import com.meridian.app.core.model.Account
 import com.meridian.app.core.model.CloseRequest
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,8 +80,37 @@ class AccountRepository(
         )
     }.distinctUntilChanged()
 
+    /** 资产曲线采样点，时间升序。 */
+    val equitySnapshots: Flow<List<EquityPoint>> = dao.observeEquitySnapshots()
+        .map { rows ->
+            rows.mapNotNull { row ->
+                row.equity.toDoubleOrNull()?.let { EquityPoint(row.timestamp, it) }
+            }
+        }
+        .distinctUntilChanged()
+
     init {
         scope.launch { ensureInitialized() }
+    }
+
+    /**
+     * 采样一次当前总资产（含未实现盈亏）。由 MarketDataHub 每 5 分钟调用一次；
+     * 刚记录过就跳过，避免 App 频繁重启时刷出密集的重复点。
+     */
+    suspend fun recordEquitySnapshot(marks: Map<String, BigDecimal>) {
+        val now = System.currentTimeMillis()
+        val lastAt = dao.latestEquitySnapshotAt() ?: 0L
+        if (now - lastAt < AppConstants.EQUITY_SNAPSHOT_INTERVAL_MS / 2) return
+
+        // 和交易落在同一个事务语义里读，避免读到「现金已扣、仓位还没写」的中间态。
+        val equity = database.withTransaction { readAccount().totalAssets(marks) }
+        dao.insertEquitySnapshot(
+            EquitySnapshotEntity(
+                timestamp = now,
+                equity = equity.setScale(8, RoundingMode.HALF_UP).toPlainString(),
+            ),
+        )
+        dao.trimEquitySnapshots(AppConstants.MAX_EQUITY_SNAPSHOTS)
     }
 
     suspend fun openPosition(
@@ -453,6 +485,22 @@ class AccountRepository(
 
         if (liquidated.isNotEmpty()) syncAsync()
         return liquidated
+    }
+
+    /** 用服务器备份覆盖本地合约账户（含持仓、挂单和记录）。资产曲线采样会一起清空。 */
+    suspend fun restoreFromSnapshot(account: Account) {
+        operationMutex.withLock {
+            database.withTransaction {
+                dao.replaceAll(
+                    account = account.toEntity(),
+                    positions = account.positions.map { it.toEntity() },
+                    trades = account.trades
+                        .take(AppConstants.MAX_LOCAL_HISTORY)
+                        .map { it.toEntity() },
+                )
+                account.limitOrders.forEach { dao.upsertLimitOrder(it.toEntity()) }
+            }
+        }
     }
 
     suspend fun reset() {

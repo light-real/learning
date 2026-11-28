@@ -6,6 +6,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,8 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,9 +55,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,8 +71,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.meridian.app.core.domain.money
 import com.meridian.app.core.model.Side
+import com.meridian.app.core.model.SymbolCategory
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -120,9 +134,10 @@ fun CsCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = CsColors.Surface,
         border = BorderStroke(1.dp, CsColors.Border),
+        shadowElevation = if (CsColors.IsDark) 0.dp else 2.dp,
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
@@ -130,6 +145,152 @@ fun CsCard(
         )
     }
 }
+
+/**
+ * 统一的模态容器：24dp 圆角、细边框、亮色下轻微投影。
+ * 标题用 [CsDialogHeader]，按钮用 [CsDialogButton]。
+ */
+@Composable
+fun CsDialog(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = true),
+    ) {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = CsColors.SurfaceElevated,
+            border = BorderStroke(1.dp, CsColors.Border),
+            shadowElevation = if (CsColors.IsDark) 0.dp else 14.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+fun CsDialogHeader(
+    title: String,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    iconTint: Color = CsColors.Primary,
+    iconBackground: Color = CsColors.Primary.copy(alpha = 0.12f),
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(iconBackground),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = CsColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+            )
+            if (subtitle != null) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    color = CsColors.TextMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (trailing != null) {
+            Spacer(modifier = Modifier.width(10.dp))
+            trailing()
+        }
+    }
+}
+
+/** 对话框里的胶囊按钮。primary 使用主色渐变，secondary 使用浅色底。 */
+@Composable
+fun CsDialogButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = true,
+    color: Color = CsColors.Primary,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val brush = when {
+        !primary -> SolidColor(CsColors.SurfaceVariant)
+        !enabled -> SolidColor(color.copy(alpha = 0.24f))
+        else -> Brush.verticalGradient(listOf(color, color.shade(0.82f)))
+    }
+    Box(
+        modifier = modifier
+            .height(46.dp)
+            .clip(shape)
+            .background(brush)
+            .then(
+                if (primary) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, CsColors.Border, shape)
+                },
+            ),
+    ) {
+        Button(
+            onClick = onClick,
+            modifier = Modifier.fillMaxSize(),
+            enabled = enabled,
+            shape = shape,
+            contentPadding = PaddingValues(0.dp),
+            elevation = ButtonDefaults.buttonElevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+                disabledElevation = 0.dp,
+            ),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.Transparent,
+                contentColor = CsColors.OnPrimary,
+                disabledContainerColor = Color.Transparent,
+                disabledContentColor = CsColors.OnPrimary.copy(alpha = 0.55f),
+            ),
+        ) {
+            Text(
+                text = text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = when {
+                    !primary -> CsColors.TextSecondary
+                    enabled -> CsColors.OnPrimary
+                    else -> CsColors.OnPrimary.copy(alpha = 0.55f)
+                },
+            )
+        }
+    }
+}
+
+private fun Color.shade(factor: Float): Color =
+    Color(red = red * factor, green = green * factor, blue = blue * factor, alpha = alpha)
 
 @Composable
 fun CsPrimaryButton(
@@ -139,31 +300,44 @@ fun CsPrimaryButton(
     enabled: Boolean = true,
     color: Color = CsColors.Primary,
 ) {
-    Button(
-        onClick = onClick,
+    val shape = RoundedCornerShape(14.dp)
+    val brush = if (enabled) {
+        Brush.verticalGradient(listOf(color, color.shade(0.84f)))
+    } else {
+        SolidColor(color.copy(alpha = 0.28f))
+    }
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp),
-        enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
-        elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = 0.dp,
-            pressedElevation = 0.dp,
-            disabledElevation = 0.dp,
-        ),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = color,
-            contentColor = CsColors.OnPrimary,
-            disabledContainerColor = color.copy(alpha = 0.28f),
-            disabledContentColor = CsColors.OnPrimary.copy(alpha = 0.6f),
-        ),
+            .height(50.dp)
+            .clip(shape)
+            .background(brush),
     ) {
-        Text(
-            text = text,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 15.sp,
-            letterSpacing = 0.3.sp,
-        )
+        Button(
+            onClick = onClick,
+            modifier = Modifier.fillMaxSize(),
+            enabled = enabled,
+            shape = shape,
+            contentPadding = PaddingValues(0.dp),
+            elevation = ButtonDefaults.buttonElevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+                disabledElevation = 0.dp,
+            ),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.Transparent,
+                contentColor = CsColors.OnPrimary,
+                disabledContainerColor = Color.Transparent,
+                disabledContentColor = CsColors.OnPrimary.copy(alpha = 0.6f),
+            ),
+        ) {
+            Text(
+                text = text,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                letterSpacing = 0.3.sp,
+            )
+        }
     }
 }
 
@@ -188,6 +362,7 @@ fun CsTextField(
     placeholder: String = "",
     keyboardType: KeyboardType = KeyboardType.Text,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    leadingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
 ) {
@@ -195,6 +370,7 @@ fun CsTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
+        leadingIcon = leadingContent,
         label = label?.let {
             {
                 Text(
@@ -234,6 +410,94 @@ fun CsTextField(
             unfocusedLabelColor = CsColors.TextMuted,
         ),
     )
+}
+
+/** 胶囊搜索框：行情页和选币弹窗共用。 */
+@Composable
+fun CsSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    autoFocus: Boolean = false,
+    onSearch: (() -> Unit)? = null,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(RoundedCornerShape(50))
+            .background(CsColors.SurfaceVariant)
+            .border(1.dp, CsColors.Border, RoundedCornerShape(50))
+            .clickable { focusRequester.requestFocus() }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Search,
+            contentDescription = null,
+            tint = CsColors.TextMuted,
+            modifier = Modifier.size(17.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = CsColors.TextFaint,
+                    fontSize = 13.sp,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = CsNumericTextStyle.copy(
+                    fontSize = 14.sp,
+                    color = CsColors.TextPrimary,
+                ),
+                cursorBrush = SolidColor(CsColors.Primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        keyboard?.hide()
+                        onSearch?.invoke()
+                    },
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+            )
+        }
+        if (value.isNotEmpty()) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(CsColors.TextFaint.copy(alpha = 0.16f))
+                    .clickable { onValueChange("") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "清空",
+                    tint = CsColors.TextMuted,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -493,16 +757,25 @@ fun CsEmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 56.dp),
+            .padding(vertical = 52.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = CsColors.TextFaint,
-            modifier = Modifier.size(36.dp),
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(CsColors.SurfaceVariant)
+                .border(1.dp, CsColors.Border, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = CsColors.TextFaint,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(14.dp))
         Text(text = title, color = CsColors.TextMuted, fontSize = 14.sp)
         if (hint != null) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -669,6 +942,36 @@ fun SideBadge(side: Side, leverage: Int, modifier: Modifier = Modifier) {
             .clip(RoundedCornerShape(6.dp))
             .background(if (long) CsColors.UpSoft else CsColors.DownSoft)
             .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+/** 合约标的类别标签：美股用主色强调，港股 / 商品等传统金融用中性色。 */
+@Composable
+fun SymbolCategoryBadge(category: SymbolCategory, modifier: Modifier = Modifier) {
+    if (category == SymbolCategory.CRYPTO) return
+
+    val highlighted = category == SymbolCategory.US_STOCK
+    Text(
+        text = category.label,
+        color = if (highlighted) CsColors.Primary else CsColors.TextMuted,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(
+                if (highlighted) {
+                    CsColors.Primary.copy(alpha = 0.10f)
+                } else {
+                    CsColors.SurfaceVariant
+                },
+            )
+            .border(
+                1.dp,
+                if (highlighted) CsColors.Primary.copy(alpha = 0.22f) else CsColors.Border,
+                RoundedCornerShape(4.dp),
+            )
+            .padding(horizontal = 5.dp, vertical = 1.dp),
     )
 }
 

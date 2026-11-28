@@ -13,6 +13,10 @@ import com.meridian.app.core.data.repository.SyncState
 import com.meridian.app.core.data.session.Session
 import com.meridian.app.core.data.settings.SettingsStore
 import com.meridian.app.core.data.sync.TradeSyncRepository
+import com.meridian.app.core.update.UpdateManager
+import com.meridian.app.core.update.UpdateState
+import com.meridian.app.core.domain.EquityPoint
+import com.meridian.app.core.domain.buildEquitySeries
 import com.meridian.app.core.domain.markedPositionsWithLiquidation
 import com.meridian.app.core.model.AShareAccount
 import com.meridian.app.core.model.AShareCalendar
@@ -25,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -35,10 +40,13 @@ data class ProfileUiState(
     val account: Account = Account(AppConstants.INITIAL_CASH, AppConstants.INITIAL_CASH),
     val positions: List<MarkedPosition> = emptyList(),
     val marks: Map<String, BigDecimal> = emptyMap(),
+    /** 完整资产曲线（已实现历史 + 定时采样 + 实时点），时间升序。 */
+    val equityPoints: List<EquityPoint> = emptyList(),
     val aShareAccount: AShareAccount = AShareAccount(),
     val aShareHoldings: List<MarkedAShareHolding> = emptyList(),
     val lastSyncAt: Long = 0L,
     val syncing: Boolean = false,
+    val restoring: Boolean = false,
     val syncState: SyncState = SyncState.IDLE,
     val loading: Boolean = false,
     val message: String? = null,
@@ -54,6 +62,7 @@ class ProfileViewModel(
     private val aShareAccountRepository: AShareAccountRepository,
     private val aShareMarketRepository: AShareMarketRepository,
     private val tradeSyncRepository: TradeSyncRepository,
+    private val updateManager: UpdateManager,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -63,6 +72,9 @@ class ProfileViewModel(
         ),
     )
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
+
+    /** 检查更新是独立状态，不塞进账户页 UiState。 */
+    val updateState: StateFlow<UpdateState> = updateManager.state
 
     private var aShareQuotes: Map<String, AShareStock> = emptyMap()
 
@@ -104,6 +116,24 @@ class ProfileViewModel(
                 }
             }
         }
+        // 资产曲线：成交记录 + 定时采样 + 最新标记价拼成一条完整曲线。
+        viewModelScope.launch {
+            combine(
+                accountRepository.account,
+                marketDataHub.marks,
+                accountRepository.equitySnapshots,
+            ) { account, marks, snapshots -> Triple(account, marks, snapshots) }
+                .collect { (account, marks, snapshots) ->
+                    val points = buildEquitySeries(
+                        initialCash = account.initialCash,
+                        trades = account.trades,
+                        snapshots = snapshots,
+                        currentEquity = account.totalAssets(marks),
+                        now = System.currentTimeMillis(),
+                    )
+                    _uiState.update { it.copy(equityPoints = points) }
+                }
+        }
         viewModelScope.launch {
             aShareAccountRepository.account.collect { account ->
                 _uiState.update { it.copy(aShareAccount = account) }
@@ -138,6 +168,24 @@ class ProfileViewModel(
                     } else {
                         result.exceptionOrNull()?.message ?: "同步失败"
                     },
+                )
+            }
+        }
+    }
+
+    /** 用服务器备份覆盖本机账户（合约 + A 股）。界面上需要二次确认。 */
+    fun restoreFromServer() {
+        if (_uiState.value.restoring) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(restoring = true) }
+            val result = tradeSyncRepository.restoreFromServer()
+            _uiState.update {
+                it.copy(
+                    restoring = false,
+                    message = result.fold(
+                        onSuccess = { "已从服务器恢复" },
+                        onFailure = { error -> error.message ?: "恢复失败" },
+                    ),
                 )
             }
         }
@@ -258,4 +306,12 @@ class ProfileViewModel(
     fun consumeLoggedOut() {
         _uiState.update { it.copy(loggedOut = false) }
     }
+
+    fun checkUpdate() = updateManager.check()
+
+    fun downloadUpdate() = updateManager.download()
+
+    fun cancelUpdateDownload() = updateManager.cancelDownload()
+
+    fun retryUpdate() = updateManager.retry()
 }

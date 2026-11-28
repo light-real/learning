@@ -2,6 +2,7 @@ package com.meridian.app.core.data.network
 
 import com.meridian.app.BuildConfig
 import com.meridian.app.core.model.BookLevel
+import com.meridian.app.core.model.Kline
 import com.meridian.app.core.model.OrderBook
 import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -37,6 +39,12 @@ class BinanceStreamClient(
         val normalized = symbol.uppercase()
         val url = "$wsBase/ws/${normalized.lowercase()}@depth$levels@100ms"
         return reconnectFlow(url) { payload -> parseDepth(payload, normalized) }
+    }
+
+    fun klineStream(symbol: String, interval: String): Flow<Kline> {
+        val normalized = symbol.uppercase()
+        val url = "$wsBase/ws/${normalized.lowercase()}@kline_$interval"
+        return reconnectFlow(url) { payload -> parseKline(payload, normalized) }
     }
 
     private fun <T> reconnectFlow(
@@ -115,6 +123,23 @@ class BinanceStreamClient(
         )
     }
 
+    private fun parseKline(message: JsonObject, expectedSymbol: String): Kline? {
+        val data = payload(message)
+        val k = data["k"] as? JsonObject ?: return null
+        val symbol = k.string("s")?.uppercase() ?: expectedSymbol
+        if (!symbol.equals(expectedSymbol, ignoreCase = true)) return null
+        return Kline(
+            openTime = k.long("t") ?: return null,
+            open = k.decimal("o") ?: return null,
+            high = k.decimal("h") ?: return null,
+            low = k.decimal("l") ?: return null,
+            close = k.decimal("c") ?: return null,
+            volume = k.decimal("v") ?: BigDecimal.ZERO,
+            closeTime = k.long("T") ?: 0L,
+            isClosed = k["x"]?.jsonPrimitive?.booleanOrNull ?: false,
+        )
+    }
+
     private fun parseLevels(array: JsonArray?): List<BookLevel> {
         if (array == null) return emptyList()
         return array.mapNotNull { element ->
@@ -131,6 +156,9 @@ class BinanceStreamClient(
 
     private fun JsonObject.decimal(key: String): BigDecimal? =
         string(key)?.toBigDecimalOrNull()
+
+    private fun JsonObject.long(key: String): Long? =
+        string(key)?.toLongOrNull()
 
     private fun JsonElement.asDecimal(): BigDecimal? =
         jsonPrimitive.contentOrNull?.toBigDecimalOrNull()

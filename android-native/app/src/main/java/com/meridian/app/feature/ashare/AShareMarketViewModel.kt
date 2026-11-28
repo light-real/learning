@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.meridian.app.core.data.repository.AShareFavoritesRepository
 import com.meridian.app.core.data.repository.AShareMarketRepository
+import com.meridian.app.core.data.settings.SettingsStore
 import com.meridian.app.core.model.AShareCalendar
 import com.meridian.app.core.model.AShareStock
 import com.meridian.app.core.model.aShareSecid
@@ -25,6 +26,7 @@ data class AShareMarketUiState(
     val tab: Int = 0,
     val display: List<AShareStock> = emptyList(),
     val query: String = "",
+    val searchHistory: List<String> = emptyList(),
     val error: String? = null,
     val sessionOpen: Boolean = AShareCalendar.isTradingSession(),
     val lastUpdated: Long = 0L,
@@ -33,9 +35,12 @@ data class AShareMarketUiState(
 class AShareMarketViewModel(
     private val repository: AShareMarketRepository,
     private val favoritesRepository: AShareFavoritesRepository,
+    private val settingsStore: SettingsStore,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(AShareMarketUiState())
+    private val _uiState = MutableStateFlow(
+        AShareMarketUiState(searchHistory = settingsStore.aShareSearchHistory()),
+    )
     val uiState: StateFlow<AShareMarketUiState> = _uiState.asStateFlow()
 
     private var started = false
@@ -75,6 +80,20 @@ class AShareMarketViewModel(
 
     fun toggleFavorite(symbol: String) {
         favoritesRepository.toggle(symbol)
+    }
+
+    fun recordSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        settingsStore.addAShareSearchHistory(clean)
+        _uiState.update {
+            it.copy(searchHistory = settingsStore.aShareSearchHistory())
+        }
+    }
+
+    fun clearSearchHistory() {
+        settingsStore.clearAShareSearchHistory()
+        _uiState.update { it.copy(searchHistory = emptyList()) }
     }
 
     fun setQuery(query: String) {

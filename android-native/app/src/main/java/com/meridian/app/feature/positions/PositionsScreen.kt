@@ -1,9 +1,7 @@
 package com.meridian.app.feature.positions
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,9 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
@@ -38,7 +35,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.meridian.app.core.designsystem.ChangeBadge
-import com.meridian.app.core.designsystem.CoinAvatar
 import com.meridian.app.core.designsystem.CsCard
 import com.meridian.app.core.designsystem.CsColors
 import com.meridian.app.core.designsystem.CsDivider
@@ -116,54 +112,106 @@ fun PositionsScreen(
                 )
             }
 
-            if (filter != 2) {
-                item { PositionsSummary(state, title = "合约账户") }
-                if (filter == 0) {
-                    item { PositionsSectionTitle("合约仓位") }
-                }
-                when {
-                    state.loading && state.positions.isEmpty() -> item { CsLoading() }
-                    state.positions.isEmpty() -> item {
-                        CsEmptyState(
-                            title = "暂无合约仓位",
-                            hint = "去「行情 → 合约」开仓",
-                        )
+            when (filter) {
+                // 全部：哪个账户没仓位就不展示，避免空账户占着上面一屏
+                0 -> {
+                    val hasContract = state.positions.isNotEmpty()
+                    val hasAShare = aShareState.holdings.isNotEmpty()
+                    when {
+                        (state.loading || aShareState.loading) && !hasContract && !hasAShare ->
+                            item { CsLoading() }
+                        !hasContract && !hasAShare -> item {
+                            CsEmptyState(
+                                title = "暂无持仓",
+                                hint = "去「行情」开合约仓位或买入 A 股",
+                            )
+                        }
+                        else -> {
+                            if (hasContract) {
+                                contractSection(
+                                    state = state,
+                                    title = "合约仓位",
+                                    onOpenTrade = onOpenTrade,
+                                )
+                            }
+                            if (hasAShare) {
+                                aShareSection(
+                                    state = aShareState,
+                                    title = "A 股持仓",
+                                    onOpenAShareTrade = onOpenAShareTrade,
+                                )
+                            }
+                        }
                     }
-                    else -> items(state.positions, key = { it.position.id }) { marked ->
-                        PositionCard(
-                            marked = marked,
-                            priceScale = state.symbols[marked.position.symbol]?.pricePrecision ?: 2,
-                            quantityScale = state.symbols[marked.position.symbol]?.quantityPrecision ?: 3,
-                            onClick = { onOpenTrade(marked.position.symbol) },
-                        )
-                    }
                 }
+                1 -> contractSection(
+                    state = state,
+                    title = null,
+                    onOpenTrade = onOpenTrade,
+                )
+                else -> aShareSection(
+                    state = aShareState,
+                    title = null,
+                    onOpenAShareTrade = onOpenAShareTrade,
+                )
             }
+        }
+    }
+}
 
-            if (filter != 1) {
-                item { AShareSummary(aShareState) }
-                if (filter == 0) {
-                    item { PositionsSectionTitle("A 股持仓") }
-                }
-                when {
-                    aShareState.loading && aShareState.holdings.isEmpty() -> item { CsLoading() }
-                    aShareState.holdings.isEmpty() -> item {
-                        CsEmptyState(
-                            title = "暂无 A 股持仓",
-                            hint = "去「行情 → A 股」买入",
-                        )
-                    }
-                    else -> items(
-                        aShareState.holdings,
-                        key = { "ashare-${it.holding.symbol}" },
-                    ) { marked ->
-                        ASharePositionCard(
-                            marked = marked,
-                            onClick = { onOpenAShareTrade(marked.holding.symbol) },
-                        )
-                    }
-                }
-            }
+private fun LazyListScope.contractSection(
+    state: PositionsUiState,
+    title: String?,
+    onOpenTrade: (String) -> Unit,
+) {
+    item { PositionsSummary(state, title = "合约账户") }
+    if (title != null) {
+        item { PositionsSectionTitle(title) }
+    }
+    when {
+        state.loading && state.positions.isEmpty() -> item { CsLoading() }
+        state.positions.isEmpty() -> item {
+            CsEmptyState(
+                title = "暂无合约仓位",
+                hint = "去「行情 → 合约」开仓",
+            )
+        }
+        else -> items(state.positions, key = { it.position.id }) { marked ->
+            PositionCard(
+                marked = marked,
+                priceScale = state.symbols[marked.position.symbol]?.pricePrecision ?: 2,
+                quantityScale = state.symbols[marked.position.symbol]?.quantityPrecision ?: 3,
+                onClick = { onOpenTrade(marked.position.symbol) },
+            )
+        }
+    }
+}
+
+private fun LazyListScope.aShareSection(
+    state: ASharePositionsUiState,
+    title: String?,
+    onOpenAShareTrade: (String) -> Unit,
+) {
+    item { AShareSummary(state) }
+    if (title != null) {
+        item { PositionsSectionTitle(title) }
+    }
+    when {
+        state.loading && state.holdings.isEmpty() -> item { CsLoading() }
+        state.holdings.isEmpty() -> item {
+            CsEmptyState(
+                title = "暂无 A 股持仓",
+                hint = "去「行情 → A 股」买入",
+            )
+        }
+        else -> items(
+            state.holdings,
+            key = { "ashare-${it.holding.symbol}" },
+        ) { marked ->
+            ASharePositionCard(
+                marked = marked,
+                onClick = { onOpenAShareTrade(marked.holding.symbol) },
+            )
         }
     }
 }
@@ -242,57 +290,30 @@ private fun ASharePositionCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
         color = CsColors.Surface,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, CsColors.Border),
+        shadowElevation = if (CsColors.IsDark) 0.dp else 2.dp,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CsColors.Primary.copy(alpha = 0.10f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = holding.name.firstOrNull()?.toString() ?: "A",
-                        color = CsColors.Primary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Spacer(modifier = Modifier.padding(start = 10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = holding.name,
-                            color = CsColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "A 股",
-                            color = CsColors.Primary,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(CsColors.Primary.copy(alpha = 0.10f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
+                    Text(
+                        text = holding.name,
+                        color = CsColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "${holding.symbol} · T+1",
+                        text = holding.symbol,
                         color = CsColors.TextFaint,
                         fontSize = 10.sp,
                     )
@@ -387,19 +408,18 @@ private fun PositionCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
         color = CsColors.Surface,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, CsColors.Border),
+        shadowElevation = if (CsColors.IsDark) 0.dp else 2.dp,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CoinAvatar(baseAsset = position.baseAsset, size = 34.dp)
-                Spacer(modifier = Modifier.padding(start = 10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(

@@ -1,5 +1,6 @@
 package com.meridian.app.feature.trade
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,18 +21,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ShowChart
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,11 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,6 +66,9 @@ import com.meridian.app.core.designsystem.CsCard
 import com.meridian.app.core.designsystem.CsToast
 import com.meridian.app.core.designsystem.CsColors
 import com.meridian.app.core.designsystem.CsDiamondSlider
+import com.meridian.app.core.designsystem.CsDialog
+import com.meridian.app.core.designsystem.CsDialogButton
+import com.meridian.app.core.designsystem.CsDialogHeader
 import com.meridian.app.core.designsystem.CsDivider
 import com.meridian.app.core.designsystem.CsFieldChip
 import com.meridian.app.core.designsystem.CsNumericTextStyle
@@ -66,6 +77,7 @@ import com.meridian.app.core.designsystem.CsUnderlineTabs
 import com.meridian.app.core.designsystem.FlashPriceText
 import com.meridian.app.core.designsystem.LabelValue
 import com.meridian.app.core.designsystem.SideBadge
+import com.meridian.app.core.designsystem.SymbolCategoryBadge
 import com.meridian.app.core.domain.TradingEngine
 import com.meridian.app.core.domain.money
 import com.meridian.app.core.domain.orderBookQty
@@ -82,6 +94,7 @@ import com.meridian.app.core.model.OrderBook
 import com.meridian.app.core.model.OrderType
 import com.meridian.app.core.model.Position
 import com.meridian.app.core.model.Side
+import com.meridian.app.core.model.SymbolCategory
 import com.meridian.app.core.model.TradeError
 import com.meridian.app.ui.LocalAppContainer
 import com.meridian.app.ui.appViewModelFactory
@@ -94,6 +107,7 @@ fun TradeScreen(
     symbol: String,
     onBack: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenChart: (String) -> Unit,
 ) {
     val container = LocalAppContainer.current
     val viewModel: TradeViewModel = viewModel(
@@ -102,6 +116,7 @@ fun TradeScreen(
                 initialSymbol = symbol,
                 marketRepository = container.marketRepository,
                 accountRepository = container.accountRepository,
+                favoritesRepository = container.favoritesRepository,
                 settingsStore = container.settingsStore,
                 marketDataHub = container.marketDataHub,
             )
@@ -129,6 +144,7 @@ fun TradeScreen(
                 state = state,
                 onBack = onBack,
                 onPickSymbol = { viewModel.showSymbolPicker(true) },
+                onOpenChart = { onOpenChart(state.symbol) },
             )
 
             LazyColumn(
@@ -202,6 +218,8 @@ fun TradeScreen(
             onDismiss = { viewModel.showSymbolPicker(false) },
             onQueryChange = viewModel::setSymbolQuery,
             onSelect = viewModel::selectSymbol,
+            onToggleFavorite = viewModel::toggleFavorite,
+            onTabChange = viewModel::setSymbolPickerTab,
         )
     }
 
@@ -234,6 +252,7 @@ private fun TradeHeader(
     state: TradeUiState,
     onBack: () -> Unit,
     onPickSymbol: () -> Unit,
+    onOpenChart: () -> Unit,
 ) {
     val ticker = state.ticker
     val changeColor = if ((ticker?.priceChangePercent ?: BigDecimal.ZERO).signum() >= 0) {
@@ -283,12 +302,25 @@ private fun TradeHeader(
                         .background(CsColors.SurfaceVariant)
                         .padding(horizontal = 5.dp, vertical = 2.dp),
                 )
+                val category = state.symbolInfo?.category ?: SymbolCategory.CRYPTO
+                if (category != SymbolCategory.CRYPTO) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    SymbolCategoryBadge(category = category)
+                }
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Outlined.KeyboardArrowDown,
                     contentDescription = "切换交易对",
                     tint = CsColors.TextMuted,
                     modifier = Modifier.size(18.dp),
+                )
+            }
+
+            IconButton(onClick = onOpenChart) {
+                Icon(
+                    imageVector = Icons.Outlined.ShowChart,
+                    contentDescription = "K 线图",
+                    tint = CsColors.TextPrimary,
                 )
             }
         }
@@ -335,6 +367,28 @@ private fun OrderFormPanel(
     val sideColor = if (state.side == Side.LONG) CsColors.Up else CsColors.Down
     var showLeverageSheet by remember { mutableStateOf(false) }
     var showMarginSheet by remember { mutableStateOf(false) }
+
+    val limitPrice = state.limitPriceInput.toBigDecimalOrNull()
+    val entryPrice = if (state.orderType == OrderType.LIMIT && limitPrice != null) {
+        limitPrice
+    } else {
+        state.ticker?.lastPrice
+    }
+    val isLong = state.side == Side.LONG
+    val takeProfitEstimate = estimateTrigger(
+        input = state.takeProfitInput,
+        entry = entryPrice,
+        quantity = state.preview.quantity,
+        isLong = isLong,
+        isTakeProfit = true,
+    )
+    val stopLossEstimate = estimateTrigger(
+        input = state.stopLossInput,
+        entry = entryPrice,
+        quantity = state.preview.quantity,
+        isLong = isLong,
+        isTakeProfit = false,
+    )
 
     if (showLeverageSheet) {
         LeverageSheet(
@@ -431,40 +485,38 @@ private fun OrderFormPanel(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(CsColors.SurfaceVariant)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "价格(USDT)",
-                color = CsColors.TextFaint,
-                fontSize = 12.sp,
+        if (state.orderType == OrderType.LIMIT) {
+            LimitPriceInput(
+                value = state.limitPriceInput,
+                onValueChange = viewModel::setLimitPriceInput,
+                pricePrecision = info?.pricePrecision ?: 2,
+                lastPrice = state.ticker?.lastPrice,
+                tint = sideColor,
             )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = state.ticker?.lastPrice?.price(info?.pricePrecision ?: 2) ?: "--",
-                color = CsColors.TextSecondary,
-                style = CsNumericTextStyle.copy(fontSize = 13.sp),
-            )
+        } else {
+            // 市价单没有价格输入，用一行说明，避免看起来像能填
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "以最新价成交",
+                    color = CsColors.TextMuted,
+                    fontSize = 11.sp,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = state.ticker?.lastPrice?.price(info?.pricePrecision ?: 2) ?: "--",
+                    color = CsColors.TextSecondary,
+                    style = CsNumericTextStyle.copy(fontSize = 12.sp),
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-
-        if (state.orderType == OrderType.LIMIT) {
-            TriggerInput(
-                value = state.limitPriceInput,
-                onValueChange = viewModel::setLimitPriceInput,
-                placeholder = "限价(USDT)",
-                tint = sideColor,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
 
         Row(
             modifier = Modifier
@@ -540,6 +592,29 @@ private fun OrderFormPanel(
                 tint = CsColors.Down,
                 modifier = Modifier.weight(1f),
             )
+        }
+
+        if (state.takeProfitInput.isNotBlank() || state.stopLossInput.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TriggerPnlHint(
+                    input = state.takeProfitInput,
+                    estimate = takeProfitEstimate,
+                    isTakeProfit = true,
+                    isLong = isLong,
+                    modifier = Modifier.weight(1f),
+                )
+                TriggerPnlHint(
+                    input = state.stopLossInput,
+                    estimate = stopLossEstimate,
+                    isTakeProfit = false,
+                    isLong = isLong,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -870,6 +945,142 @@ private fun LimitOrdersSection(
     }
 }
 
+private data class TriggerEstimate(
+    val pnl: BigDecimal?,
+    val validDirection: Boolean,
+    val hasEntry: Boolean = true,
+)
+
+private fun estimateTrigger(
+    input: String,
+    entry: BigDecimal?,
+    quantity: BigDecimal,
+    isLong: Boolean,
+    isTakeProfit: Boolean,
+): TriggerEstimate {
+    val trigger = input.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+        ?: return TriggerEstimate(null, true)
+    if (entry == null || entry.signum() <= 0) {
+        return TriggerEstimate(null, validDirection = true, hasEntry = false)
+    }
+
+    val valid = if (isLong) {
+        if (isTakeProfit) trigger > entry else trigger < entry
+    } else {
+        if (isTakeProfit) trigger < entry else trigger > entry
+    }
+    if (!valid) return TriggerEstimate(null, validDirection = false)
+
+    val diff = if (isLong) trigger.subtract(entry) else entry.subtract(trigger)
+    val pnl = if (quantity.signum() > 0) {
+        diff.multiply(quantity).setScale(2, RoundingMode.HALF_UP)
+    } else {
+        null
+    }
+    return TriggerEstimate(pnl = pnl, validDirection = true)
+}
+
+@Composable
+private fun TriggerPnlHint(
+    input: String,
+    estimate: TriggerEstimate,
+    isTakeProfit: Boolean,
+    isLong: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (input.isBlank()) return
+
+    val text = when {
+        !estimate.validDirection -> if (isLong) {
+            if (isTakeProfit) "止盈价需高于开仓价" else "止损价需低于开仓价"
+        } else {
+            if (isTakeProfit) "止盈价需低于开仓价" else "止损价需高于开仓价"
+        }
+        estimate.pnl == null && !estimate.hasEntry -> "行情加载中…"
+        estimate.pnl == null -> "输入总额后显示盈亏"
+        else -> estimate.pnl.signed(2) + " USDT"
+    }
+    val color = when {
+        !estimate.validDirection -> CsColors.Warning
+        estimate.pnl == null -> CsColors.TextFaint
+        else -> CsColors.ofChange(estimate.pnl)
+    }
+    Text(
+        text = text,
+        color = color,
+        fontSize = 10.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LimitPriceInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    pricePrecision: Int,
+    lastPrice: BigDecimal?,
+    tint: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(CsColors.SurfaceVariant)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "价格",
+            color = CsColors.TextMuted,
+            fontSize = 12.sp,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(
+                    text = "限价",
+                    color = CsColors.TextFaint,
+                    fontSize = 13.sp,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = { input ->
+                    onValueChange(input.filter { it.isDigit() || it == '.' }.take(16))
+                },
+                singleLine = true,
+                textStyle = CsNumericTextStyle.copy(
+                    fontSize = 15.sp,
+                    color = CsColors.TextPrimary,
+                ),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(tint),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (lastPrice != null) {
+            Text(
+                text = "最新",
+                color = CsColors.Primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        onValueChange(
+                            lastPrice.setScale(pricePrecision, RoundingMode.HALF_UP)
+                                .toPlainString(),
+                        )
+                    }
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun TriggerInput(
     value: String,
@@ -1084,12 +1295,15 @@ private fun TriggerDialog(
     onConfirm: (BigDecimal?, BigDecimal?) -> Unit,
 ) {
     val position = marked.position
+    val isLong = position.side == Side.LONG
     var takeProfitText by remember {
         mutableStateOf(position.takeProfitPrice?.price(priceScale) ?: "")
     }
     var stopLossText by remember {
         mutableStateOf(position.stopLossPrice?.price(priceScale) ?: "")
     }
+    var takeProfitFocused by remember { mutableStateOf(false) }
+    var stopLossFocused by remember { mutableStateOf(false) }
 
     val takeProfit = takeProfitText.toBigDecimalOrNull()
     val stopLoss = stopLossText.toBigDecimalOrNull()
@@ -1112,85 +1326,303 @@ private fun TriggerDialog(
         (takeProfit == null || takeProfitValid) &&
         (stopLoss == null || stopLossValid)
 
-    val errorText = when {
-        takeProfitMalformed || stopLossMalformed -> "请输入有效价格"
-        takeProfit != null && takeProfit.signum() <= 0 -> "价格必须大于 0"
-        stopLoss != null && stopLoss.signum() <= 0 -> "价格必须大于 0"
-        takeProfit != null && !takeProfitValid -> when (position.side) {
-            Side.LONG -> "多仓止盈价需高于当前价"
-            Side.SHORT -> "空仓止盈价需低于当前价"
+    // 按触发价估算这笔仓位平掉时的盈亏；只做展示，不参与保存校验。
+    val takeProfitPnl = takeProfit
+        ?.takeIf { takeProfitValid }
+        ?.let { position.unrealizedPnl(it).setScale(2, RoundingMode.HALF_UP) }
+    val stopLossPnl = stopLoss
+        ?.takeIf { stopLossValid }
+        ?.let { position.unrealizedPnl(it).setScale(2, RoundingMode.HALF_UP) }
+
+    val takeProfitHint = when {
+        takeProfitText.isBlank() -> "输入止盈价后显示预计盈亏"
+        takeProfit == null || takeProfit.signum() <= 0 -> "请输入有效价格"
+        !takeProfitValid -> if (isLong) {
+            "止盈价需高于当前标记价"
+        } else {
+            "止盈价需低于当前标记价"
         }
-        stopLoss != null && !stopLossValid -> when (position.side) {
-            Side.LONG -> "多仓止损价需低于当前价"
-            Side.SHORT -> "空仓止损价需高于当前价"
+        else -> null
+    }
+    val stopLossHint = when {
+        stopLossText.isBlank() -> "输入止损价后显示预计盈亏"
+        stopLoss == null || stopLoss.signum() <= 0 -> "请输入有效价格"
+        !stopLossValid -> if (isLong) {
+            "止损价需低于当前标记价"
+        } else {
+            "止损价需高于当前标记价"
         }
         else -> null
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "${position.baseAsset} 止盈止损",
-                color = CsColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-            )
-        },
-        text = {
-            Column {
-                MarginInfoRow(
-                    label = "当前标记价",
-                    value = marked.markPrice.price(priceScale),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+    CsDialog(onDismissRequest = onDismiss) {
+        CsDialogHeader(
+            title = "止盈止损",
+            subtitle = position.baseAsset + " · " +
+                (if (isLong) "多" else "空") + "仓 " +
+                position.leverage + "x · " + position.marginMode.label,
+            icon = Icons.Outlined.Flag,
+            trailing = {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("标记价", color = CsColors.TextMuted, fontSize = 9.sp)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = marked.markPrice.price(priceScale),
+                        color = CsColors.TextPrimary,
+                        style = CsNumericTextStyle.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+            },
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "触发后按市价全平，留空表示不设置。",
+            color = CsColors.TextMuted,
+            fontSize = 10.sp,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        TriggerPriceCard(
+            label = "止盈价",
+            value = takeProfitText,
+            onValueChange = { takeProfitText = it },
+            tint = CsColors.Up,
+            focused = takeProfitFocused,
+            onFocusChanged = { takeProfitFocused = it },
+            pnl = takeProfitPnl,
+            margin = position.margin,
+            hint = takeProfitHint,
+            hintError = takeProfitText.isNotBlank() && takeProfitHint != null,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        TriggerPriceCard(
+            label = "止损价",
+            value = stopLossText,
+            onValueChange = { stopLossText = it },
+            tint = CsColors.Down,
+            focused = stopLossFocused,
+            onFocusChanged = { stopLossFocused = it },
+            pnl = stopLossPnl,
+            margin = position.margin,
+            hint = stopLossHint,
+            hintError = stopLossText.isNotBlank() && stopLossHint != null,
+        )
+
+        if (takeProfitPnl != null && stopLossPnl != null &&
+            takeProfitPnl.signum() > 0 && stopLossPnl.signum() < 0
+        ) {
+            Spacer(modifier = Modifier.height(12.dp))
+            RiskRewardStrip(profit = takeProfitPnl, loss = stopLossPnl)
+        }
+
+        if (position.takeProfitPrice != null || position.stopLossPrice != null) {
+            Spacer(modifier = Modifier.height(2.dp))
+            TextButton(
+                onClick = { onConfirm(null, null) },
+                contentPadding = PaddingValues(0.dp),
+            ) {
                 Text(
-                    text = "留空表示不设置，触发后按市价全平。",
+                    text = "清除当前止盈止损",
                     color = CsColors.TextMuted,
                     fontSize = 11.sp,
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                TriggerInput(
-                    value = takeProfitText,
-                    onValueChange = { takeProfitText = it },
-                    placeholder = "止盈价",
-                    tint = CsColors.Up,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                TriggerInput(
-                    value = stopLossText,
-                    onValueChange = { stopLossText = it },
-                    placeholder = "止损价",
-                    tint = CsColors.Down,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (errorText != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(text = errorText, color = CsColors.Down, fontSize = 11.sp)
-                }
             }
-        },
-        confirmButton = {
-            TextButton(
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CsDialogButton(
+                text = "取消",
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+                primary = false,
+            )
+            CsDialogButton(
+                text = "保存设置",
                 onClick = { onConfirm(takeProfit, stopLoss) },
+                modifier = Modifier.weight(1.7f),
                 enabled = valid,
-            ) {
+            )
+        }
+    }
+}
+
+/**
+ * 止盈 / 止损输入卡：方向色调、价格输入和触发盈亏预览放在一起，
+ * 焦点状态和错误提示都在卡片内部，扫一眼就能知道这一项生效后会怎样。
+ */
+@Composable
+private fun TriggerPriceCard(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    tint: Color,
+    focused: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    pnl: BigDecimal?,
+    margin: BigDecimal,
+    hint: String?,
+    hintError: Boolean,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = tint.copy(alpha = if (CsColors.IsDark) 0.08f else 0.05f),
+        border = BorderStroke(1.dp, tint.copy(alpha = if (focused) 0.55f else 0.16f)),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(tint),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "保存",
-                    color = if (valid) CsColors.Primary else CsColors.TextFaint,
+                    text = label,
+                    color = tint,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "USDT",
+                    color = CsColors.TextFaint,
+                    fontSize = 9.sp,
+                    letterSpacing = 0.6.sp,
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = "取消", color = CsColors.TextMuted)
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = "0.00",
+                        color = tint.copy(alpha = 0.38f),
+                        style = CsNumericTextStyle.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = { input ->
+                        onValueChange(input.filter { it.isDigit() || it == '.' }.take(16))
+                    },
+                    singleLine = true,
+                    textStyle = CsNumericTextStyle.copy(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CsColors.TextPrimary,
+                    ),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    cursorBrush = SolidColor(tint),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onFocusChanged(it.isFocused) },
+                )
             }
-        },
-        containerColor = CsColors.SurfaceElevated,
-        titleContentColor = CsColors.TextPrimary,
-        textContentColor = CsColors.TextSecondary,
-    )
+            Spacer(modifier = Modifier.height(8.dp))
+            TriggerPnlLine(pnl = pnl, margin = margin, hint = hint, hintError = hintError)
+        }
+    }
+}
+
+@Composable
+private fun TriggerPnlLine(
+    pnl: BigDecimal?,
+    margin: BigDecimal,
+    hint: String?,
+    hintError: Boolean,
+) {
+    if (pnl == null) {
+        Text(
+            text = hint ?: "输入价格后显示预计盈亏",
+            color = if (hintError) CsColors.Warning else CsColors.TextFaint,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
+
+    val roi = if (margin.signum() > 0) {
+        pnl.divide(margin, 8, RoundingMode.HALF_UP).multiply(BigDecimal("100"))
+    } else {
+        null
+    }
+    val pnlColor = CsColors.ofChange(pnl)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("预计盈亏", color = CsColors.TextMuted, fontSize = 10.sp)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = pnl.signed(2) + " USDT",
+            color = pnlColor,
+            style = CsNumericTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        if (roi != null) {
+            Text(
+                text = "收益 " + roi.signed(2) + "%",
+                color = pnlColor,
+                style = CsNumericTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RiskRewardStrip(profit: BigDecimal, loss: BigDecimal) {
+    val ratio = profit.abs().divide(loss.abs(), 2, RoundingMode.HALF_UP)
+    val profitWeight = profit.abs().toFloat().coerceAtLeast(0.01f)
+    val lossWeight = loss.abs().toFloat().coerceAtLeast(0.01f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CsColors.SurfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("风险收益比", color = CsColors.TextMuted, fontSize = 10.sp)
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = ratio.setScale(2, RoundingMode.HALF_UP).toPlainString() + " : 1",
+                color = CsColors.TextPrimary,
+                style = CsNumericTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+            )
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(profitWeight)
+                    .fillMaxHeight()
+                    .background(CsColors.Up),
+            )
+            Spacer(modifier = Modifier.width(2.dp))
+            Box(
+                modifier = Modifier
+                    .weight(lossWeight)
+                    .fillMaxHeight()
+                    .background(CsColors.Down),
+            )
+        }
+    }
 }
 
 @Composable
@@ -1479,13 +1911,47 @@ private fun PositionMiniCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(7.dp))
-        PositionStatRow(
-            label = "止盈 / 止损",
-            value = triggerSummary(position, priceScale),
-            valueColor = CsColors.Primary,
-            onClick = onEditTriggers,
-        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(CsColors.Primary.copy(alpha = 0.06f))
+                .clickable(onClick = onEditTriggers)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Flag,
+                contentDescription = null,
+                tint = CsColors.Primary,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "止盈 / 止损",
+                color = CsColors.TextMuted,
+                fontSize = 10.sp,
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = triggerSummary(position, priceScale),
+                color = if (position.takeProfitPrice != null || position.stopLossPrice != null) {
+                    CsColors.TextPrimary
+                } else {
+                    CsColors.TextFaint
+                },
+                style = CsNumericTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+            )
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Outlined.KeyboardArrowRight,
+                contentDescription = "设置止盈止损",
+                tint = CsColors.TextFaint,
+                modifier = Modifier.size(14.dp),
+            )
+        }
     }
 }
 

@@ -5,6 +5,7 @@ import com.meridian.app.core.data.network.BinanceApi
 import com.meridian.app.core.data.network.BinanceStreamClient
 import com.meridian.app.core.data.network.HttpException
 import com.meridian.app.core.model.FundingRate
+import com.meridian.app.core.model.Kline
 import com.meridian.app.core.model.SymbolInfo
 import com.meridian.app.core.model.Ticker
 import java.io.IOException
@@ -25,6 +26,12 @@ class MarketRepository(
 
     suspend fun fundingRate(symbol: String): FundingRate? =
         safe { api.fundingRate(symbol) }
+
+    suspend fun klines(symbol: String, interval: String, limit: Int = 300): List<Kline> =
+        safe { api.klines(symbol, interval, limit) }
+
+    fun klineStream(symbol: String, interval: String): Flow<Kline> =
+        streamClient.klineStream(symbol, interval)
 
     fun depthStream(
         symbol: String,

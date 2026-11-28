@@ -5,10 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.meridian.app.core.AppConstants
 import com.meridian.app.core.data.market.MarketDataHub
 import com.meridian.app.core.data.repository.AccountRepository
+import com.meridian.app.core.data.repository.FavoritesRepository
 import com.meridian.app.core.data.repository.MarketRepository
 import com.meridian.app.core.data.settings.SettingsStore
 import com.meridian.app.core.domain.OrderCalculator
 import com.meridian.app.core.domain.markedPositionsWithLiquidation
+import com.meridian.app.core.domain.userMessage
 import com.meridian.app.core.model.Account
 import com.meridian.app.core.model.AmountMode
 import com.meridian.app.core.model.ClosePreview
@@ -65,7 +67,9 @@ data class TradeUiState(
     val error: String? = null,
     val notice: String? = null,
     val symbols: List<SymbolInfo> = emptyList(),
+    val favorites: List<String> = emptyList(),
     val symbolPickerVisible: Boolean = false,
+    val symbolPickerTab: Int = 0,
     val symbolQuery: String = "",
     val closeSheet: CloseSheetState? = null,
 )
@@ -74,6 +78,7 @@ class TradeViewModel(
     initialSymbol: String,
     private val marketRepository: MarketRepository,
     private val accountRepository: AccountRepository,
+    private val favoritesRepository: FavoritesRepository,
     private val settingsStore: SettingsStore,
     private val marketDataHub: MarketDataHub,
 ) : ViewModel() {
@@ -114,6 +119,12 @@ class TradeViewModel(
                 if (positions != _positions.value) {
                     _positions.value = positions
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            favoritesRepository.favorites.collect { favorites ->
+                _uiState.update { it.copy(favorites = favorites) }
             }
         }
 
@@ -422,12 +433,23 @@ class TradeViewModel(
             it.copy(
                 symbolPickerVisible = visible,
                 symbolQuery = if (visible) it.symbolQuery else "",
+                // 没有自选时直接落在「全部」，避免打开就是空列表
+                symbolPickerTab = if (visible && it.favorites.isEmpty()) 1 else it.symbolPickerTab,
             )
         }
     }
 
     fun setSymbolQuery(query: String) {
         _uiState.update { it.copy(symbolQuery = query) }
+    }
+
+    fun setSymbolPickerTab(tab: Int) {
+        // 切 tab 时清掉搜索词，不然列表看起来没变化
+        _uiState.update { it.copy(symbolPickerTab = tab, symbolQuery = "") }
+    }
+
+    fun toggleFavorite(symbol: String) {
+        favoritesRepository.toggle(symbol)
     }
 
     fun openCloseSheet(marked: MarkedPosition) {
@@ -614,20 +636,7 @@ class TradeViewModel(
         _uiState.update { it.copy(preview = preview) }
     }
 
-    private fun tradeErrorMessage(error: TradeError): String = when (error) {
-        TradeError.InvalidLeverage -> "杠杆倍数需在 1-150 之间"
-        TradeError.InvalidAmount -> "请输入有效金额"
-        TradeError.BelowMinNotional -> "金额低于最小下单金额"
-        TradeError.InsufficientBalance -> "保证金 + 手续费超出可用余额"
-        TradeError.OppositePositionExists -> "该币种已有反向持仓，请先平仓"
-        TradeError.LeverageMismatch -> "同方向加仓请使用相同杠杆"
-        TradeError.MarginModeMismatch -> "同方向加仓请使用相同的保证金模式"
-        TradeError.InvalidTriggerPrice -> "止盈/止损价方向不对"
-        TradeError.PositionNotFound -> "持仓不存在"
-        TradeError.QuantityTooSmall -> "数量过小"
-        TradeError.MarginTooLow -> "保证金过低，可能立即触发强平"
-        is TradeError.Unknown -> error.message
-    }
+    private fun tradeErrorMessage(error: TradeError): String = error.userMessage()
 
     override fun onCleared() {
         marketDataHub.clearActiveSymbol(symbolFlow.value)

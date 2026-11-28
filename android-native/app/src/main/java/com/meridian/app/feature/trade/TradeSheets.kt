@@ -1,8 +1,11 @@
 package com.meridian.app.feature.trade
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,11 +14,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -24,27 +34,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.meridian.app.core.designsystem.CoinAvatar
-import com.meridian.app.core.designsystem.CsCard
 import com.meridian.app.core.designsystem.CsChip
+import com.meridian.app.core.designsystem.CsEmptyState
+import com.meridian.app.core.designsystem.CsSearchField
 import com.meridian.app.core.designsystem.CsColors
 import com.meridian.app.core.designsystem.CsDivider
 import com.meridian.app.core.designsystem.CsPrimaryButton
 import com.meridian.app.core.designsystem.CsStatRow
 import com.meridian.app.core.designsystem.CsTextField
 import com.meridian.app.core.designsystem.PriceText
+import com.meridian.app.core.designsystem.SymbolCategoryBadge
 import com.meridian.app.core.domain.money
 import com.meridian.app.core.domain.percent
 import com.meridian.app.core.domain.price
 import com.meridian.app.core.domain.quantity
 import com.meridian.app.core.domain.signed
 import com.meridian.app.core.model.Side
+import com.meridian.app.core.model.SymbolCategory
 import com.meridian.app.core.model.SymbolInfo
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -56,10 +69,12 @@ fun SymbolPickerSheet(
     onDismiss: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSelect: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onTabChange: (Int) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val query = state.symbolQuery.trim().uppercase()
-    val filtered = remember(state.symbols, query) {
+    val matching = remember(state.symbols, query) {
         if (query.isEmpty()) {
             state.symbols
         } else {
@@ -67,6 +82,15 @@ fun SymbolPickerSheet(
                 it.symbol.contains(query) || it.baseAsset.contains(query)
             }
         }
+    }
+    val favorites = remember(matching, state.favorites) {
+        matching.filter { it.symbol in state.favorites }
+    }
+    // 搜索时忽略「自选/全部」，直接在所有交易对里找
+    val display = if (query.isNotEmpty() || state.symbolPickerTab == 1) {
+        matching
+    } else {
+        favorites
     }
 
     ModalBottomSheet(
@@ -78,40 +102,80 @@ fun SymbolPickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 620.dp)
-                .padding(horizontal = 16.dp)
+                .imePadding()
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp),
         ) {
-            Text(
-                text = "选择交易对",
-                color = CsColors.TextPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "选择交易对",
+                    color = CsColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "关闭",
+                        tint = CsColors.TextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
-            CsTextField(
+
+            CsSearchField(
                 value = state.symbolQuery,
                 onValueChange = onQueryChange,
-                placeholder = "搜索币种，如 BTC",
+                placeholder = "搜索币种或交易对",
             )
+
             Spacer(modifier = Modifier.height(8.dp))
-            if (filtered.isEmpty()) {
-                Text(
-                    text = "未找到相关币种",
-                    color = CsColors.TextFaint,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(vertical = 24.dp),
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CsChip(
+                    text = "自选 ${state.favorites.size}",
+                    selected = state.symbolPickerTab == 0 && query.isEmpty(),
+                    onClick = { onTabChange(0) },
+                )
+                CsChip(
+                    text = "全部 ${state.symbols.size}",
+                    selected = state.symbolPickerTab == 1 || query.isNotEmpty(),
+                    onClick = { onTabChange(1) },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (display.isEmpty()) {
+                CsEmptyState(
+                    title = when {
+                        query.isNotEmpty() -> "没有找到匹配的交易对"
+                        state.symbolPickerTab == 0 -> "还没有自选交易对"
+                        else -> "暂无交易对"
+                    },
+                    hint = when {
+                        query.isNotEmpty() -> "换个币种名或交易对试试"
+                        state.symbolPickerTab == 0 -> "切到「全部」，点右侧星标添加"
+                        else -> null
+                    },
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
+                    contentPadding = PaddingValues(bottom = 8.dp),
                 ) {
-                    items(filtered, key = { it.symbol }) { info ->
+                    items(display, key = { it.symbol }) { info ->
                         SymbolPickerRow(
                             info = info,
                             selected = info.symbol == state.symbol,
+                            favorite = info.symbol in state.favorites,
                             onClick = { onSelect(info.symbol) },
+                            onToggleFavorite = { onToggleFavorite(info.symbol) },
                         )
                     }
                 }
@@ -124,36 +188,66 @@ fun SymbolPickerSheet(
 private fun SymbolPickerRow(
     info: SymbolInfo,
     selected: Boolean,
+    favorite: Boolean,
     onClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) CsColors.Primary.copy(alpha = 0.08f) else Color.Transparent,
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CoinAvatar(baseAsset = info.baseAsset, size = 32.dp)
-        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = info.baseAsset,
-                color = if (selected) CsColors.Primary else CsColors.TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = info.baseAsset,
+                    color = if (selected) CsColors.Primary else CsColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (info.category != SymbolCategory.CRYPTO) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    SymbolCategoryBadge(category = info.category)
+                }
+                if (selected) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "当前",
+                        color = CsColors.Primary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(CsColors.Primary.copy(alpha = 0.10f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = info.symbol,
                 color = CsColors.TextFaint,
                 fontSize = 10.sp,
             )
         }
-        if (selected) {
-            Text(
-                text = "当前",
-                color = CsColors.Primary,
-                fontSize = 10.sp,
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleFavorite),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                contentDescription = if (favorite) "取消自选" else "加入自选",
+                tint = if (favorite) CsColors.Star else CsColors.TextFaint,
+                modifier = Modifier.size(18.dp),
             )
         }
     }

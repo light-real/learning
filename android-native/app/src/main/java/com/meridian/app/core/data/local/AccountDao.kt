@@ -67,6 +67,26 @@ interface AccountDao {
     @Query("DELETE FROM positions WHERE id = :id")
     suspend fun deletePosition(id: String)
 
+    // ---- 资产曲线采样 ----
+
+    @Query("SELECT * FROM equity_snapshots ORDER BY timestamp ASC")
+    fun observeEquitySnapshots(): Flow<List<EquitySnapshotEntity>>
+
+    @Query("SELECT MAX(timestamp) FROM equity_snapshots")
+    suspend fun latestEquitySnapshotAt(): Long?
+
+    @Insert
+    suspend fun insertEquitySnapshot(entity: EquitySnapshotEntity)
+
+    @Query("DELETE FROM equity_snapshots")
+    suspend fun clearEquitySnapshots()
+
+    @Query(
+        "DELETE FROM equity_snapshots WHERE id NOT IN " +
+            "(SELECT id FROM equity_snapshots ORDER BY timestamp DESC LIMIT :limit)",
+    )
+    suspend fun trimEquitySnapshots(limit: Int)
+
     @Transaction
     suspend fun replacePositions(entities: List<PositionEntity>) {
         clearPositions()
@@ -85,5 +105,7 @@ interface AccountDao {
         clearTrades()
         insertTrades(trades)
         clearLimitOrders()
+        // 账户被重置 / 云端覆盖后，旧的资产曲线不再对应当前资金，一起清掉。
+        clearEquitySnapshots()
     }
 }

@@ -99,6 +99,19 @@ class AShareAccountRepository(
         readAccount()
     }
 
+    /** 用服务器备份覆盖本地 A 股账户（含持仓和记录）。 */
+    suspend fun restoreFromSnapshot(account: AShareAccount) {
+        operationMutex.withLock {
+            database.withTransaction {
+                dao.replaceAll(
+                    account = account.toAccountEntity(),
+                    holdings = account.holdings.map { it.toEntity() },
+                    trades = account.trades.map { it.toEntity() },
+                )
+            }
+        }
+    }
+
     private suspend fun trade(
         block: (AShareAccount) -> AShareTradeResult,
     ): AShareTradeResult {

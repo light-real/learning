@@ -2,6 +2,8 @@ package com.meridian.app.core.data.network
 
 import com.meridian.app.BuildConfig
 import com.meridian.app.core.model.FundingRate
+import com.meridian.app.core.model.Kline
+import com.meridian.app.core.model.SymbolCategory
 import com.meridian.app.core.model.SymbolInfo
 import com.meridian.app.core.model.Ticker
 import java.math.BigDecimal
@@ -10,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -31,6 +34,7 @@ private data class SymbolDto(
     val status: String? = null,
     val pricePrecision: Int = 2,
     val quantityPrecision: Int = 3,
+    val underlyingType: String? = null,
     val filters: List<FilterDto> = emptyList(),
 )
 
@@ -40,6 +44,11 @@ private data class FilterDto(
     val tickSize: String? = null,
     val stepSize: String? = null,
     val notional: String? = null,
+)
+
+data class OpenInterestPoint(
+    val time: Long,
+    val openInterest: BigDecimal,
 )
 
 @Serializable
@@ -98,6 +107,7 @@ class BinanceApi(
                             tickSize = priceFilter?.tickSize?.toBigDecimalOrNull() ?: BigDecimal("0.01"),
                             stepSize = lotSize?.stepSize?.toBigDecimalOrNull() ?: BigDecimal("0.001"),
                             minNotional = minNotional?.notional?.toBigDecimalOrNull() ?: BigDecimal("5"),
+                            category = SymbolCategory.of(dto.contractType, dto.underlyingType),
                         )
                     }
                     .sortedWith(compareBy<SymbolInfo> { priorityOf(it.baseAsset) }.thenBy { it.symbol })
@@ -152,6 +162,38 @@ class BinanceApi(
     suspend fun ticker(symbol: String): Ticker? =
         tickers(listOf(symbol)).firstOrNull { it.symbol.equals(symbol, ignoreCase = true) }
 
+    suspend fun klines(
+        symbol: String,
+        interval: String,
+        limit: Int = 300,
+    ): List<Kline> {
+        val body = http.get(
+            url(
+                path = "fapi/v1/klines",
+                params = mapOf(
+                    "symbol" to symbol.uppercase(),
+                    "interval" to interval,
+                    "limit" to limit.coerceIn(1, 1_500).toString(),
+                ),
+            ),
+        )
+        val rows = json.parseToJsonElement(body) as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { element ->
+            val row = element as? JsonArray ?: return@mapNotNull null
+            if (row.size < 7) return@mapNotNull null
+            Kline(
+                openTime = row[0].asLong(),
+                open = row[1].asDecimal(),
+                high = row[2].asDecimal(),
+                low = row[3].asDecimal(),
+                close = row[4].asDecimal(),
+                volume = row[5].asDecimal(),
+                closeTime = row[6].asLong(),
+                isClosed = true,
+            )
+        }
+    }
+
     suspend fun fundingRate(symbol: String): FundingRate? {
         val body = http.get(
             url(
@@ -170,6 +212,50 @@ class BinanceApi(
             markPrice = obj["markPrice"]?.jsonPrimitive?.contentOrNull
                 ?.toBigDecimalOrNull() ?: BigDecimal.ZERO,
         )
+    }
+
+    /** 最近几次资金费率，按时间从旧到新。 */
+    suspend fun fundingHistory(symbol: String, limit: Int = 3): List<BigDecimal> {
+        val body = http.get(
+            url(
+                path = "fapi/v1/fundingRate",
+                params = mapOf(
+                    "symbol" to symbol.uppercase(),
+                    "limit" to limit.coerceIn(1, 1_000).toString(),
+                ),
+            ),
+        )
+        val rows = json.parseToJsonElement(body) as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            obj["fundingRate"]?.jsonPrimitive?.contentOrNull?.toBigDecimalOrNull()
+        }
+    }
+
+    /** 未平仓合约历史，用于计算 24 小时 OI 变化。 */
+    suspend fun openInterestHistory(
+        symbol: String,
+        period: String = "4h",
+        limit: Int = 7,
+    ): List<OpenInterestPoint> {
+        val body = http.get(
+            url(
+                path = "futures/data/openInterestHist",
+                params = mapOf(
+                    "symbol" to symbol.uppercase(),
+                    "period" to period,
+                    "limit" to limit.coerceIn(1, 500).toString(),
+                ),
+            ),
+        )
+        val rows = json.parseToJsonElement(body) as? JsonArray ?: return emptyList()
+        return rows.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val time = obj["timestamp"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            val value = obj["sumOpenInterest"]?.jsonPrimitive?.contentOrNull
+                ?.toBigDecimalOrNull() ?: return@mapNotNull null
+            OpenInterestPoint(time = time, openInterest = value)
+        }
     }
 
     private fun url(path: String, params: Map<String, String> = emptyMap()): String {

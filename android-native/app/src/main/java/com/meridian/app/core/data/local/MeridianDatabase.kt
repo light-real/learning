@@ -12,11 +12,14 @@ import androidx.room.RoomDatabase
         AShareAccountEntity::class,
         AShareHoldingEntity::class,
         AShareTradeEntity::class,
+        EquitySnapshotEntity::class,
+        InsightAdviceEntity::class,
     ],
-    version = 7,
+    version = 9,
     exportSchema = true,
 )
 abstract class MeridianDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
     abstract fun aShareDao(): AShareDao
+    abstract fun insightAdviceDao(): InsightAdviceDao
 }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -47,6 +48,9 @@ class ASharePositionsViewModel(
         viewModelScope.launch {
             accountRepository.settleIfNeeded()
             lastSettleCheck = System.currentTimeMillis()
+            // 账户 flow 可能还没发出第一帧，先取一次，避免首轮拉行情时持仓是空的
+            val account = accountRepository.account.first()
+            _uiState.update { it.copy(account = account, loading = false) }
             refreshQuotes()
         }
         viewModelScope.launch {

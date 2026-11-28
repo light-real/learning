@@ -117,6 +117,10 @@ class MarketDataHub(
                 if (ticks % 3 == 0) {
                     checkAccount()
                 }
+                // 资产曲线：启动后先记一个点，之后每 5 分钟采样一次。
+                if (ticks == 1 || ticks % EQUITY_SNAPSHOT_TICKS == 0) {
+                    runCatching { accountRepository.recordEquitySnapshot(_marks.value) }
+                }
             }
         }
 
@@ -181,5 +185,10 @@ class MarketDataHub(
         val bestAsk = asks.firstOrNull()?.price ?: return null
         if (bestBid.signum() <= 0 || bestAsk.signum() <= 0) return null
         return bestBid.add(bestAsk).divide(BigDecimal("2"), 8, RoundingMode.HALF_UP)
+    }
+
+    private companion object {
+        /** 1 秒一圈的循环，300 圈 = 5 分钟。 */
+        const val EQUITY_SNAPSHOT_TICKS = 300
     }
 }

@@ -51,6 +51,20 @@ data class LimitOrderEntity(
     val note: String? = null,
 )
 
+/**
+ * 资产曲线采样点：USDT 合约账户的定时总资产（现金 + 逐仓保证金 + 未实现盈亏）。
+ * 只在本机保存，用于「我的」页的资产走势和最大回撤等统计。
+ */
+@Entity(
+    tableName = "equity_snapshots",
+    indices = [Index(value = ["timestamp"])],
+)
+data class EquitySnapshotEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestamp: Long,
+    val equity: String,
+)
+
 @Entity(
     tableName = "trades",
     indices = [Index(value = ["createdAt"])],
