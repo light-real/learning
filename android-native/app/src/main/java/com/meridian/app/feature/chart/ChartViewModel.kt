@@ -3,9 +3,19 @@ package com.meridian.app.feature.chart
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.meridian.app.core.AppConstants
+import com.meridian.app.core.data.insight.ChartCursor
+import com.meridian.app.core.data.insight.ChartRead
+import com.meridian.app.core.data.insight.ChartVisibleRange
+import com.meridian.app.core.data.insight.InsightKind
+import com.meridian.app.core.data.insight.InsightRepository
+import com.meridian.app.core.data.insight.insightKind
 import com.meridian.app.core.data.repository.MarketRepository
 import com.meridian.app.core.data.settings.SettingsStore
 import com.meridian.app.core.model.Kline
+import com.meridian.app.core.model.SymbolCategory
+import com.meridian.app.feature.trade.chart.ChartCrosshair
+import com.meridian.app.feature.trade.chart.ChartVisibleBars
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -25,6 +35,17 @@ data class KlineUiState(
     val klines: List<Kline> = emptyList(),
     val loading: Boolean = true,
     val error: String? = null,
+    /** 图表解读状态，独立于 K 线本身。 */
+    val read: ChartReadUiState = ChartReadUiState(),
+)
+
+/** 大模型解读当前图表的加载 / 结果状态。 */
+data class ChartReadUiState(
+    val loading: Boolean = false,
+    val result: ChartRead? = null,
+    val error: String? = null,
+    /** 打开浮层时才为 true；关闭后保留结果，下次点开直接显示。 */
+    val visible: Boolean = false,
 )
 
 /**
@@ -35,6 +56,7 @@ class ChartViewModel(
     private val symbol: String,
     private val marketRepository: MarketRepository,
     private val settingsStore: SettingsStore,
+    private val insightRepository: InsightRepository,
 ) : ViewModel() {
 
     private val intervalFlow = MutableStateFlow(settingsStore.lastInterval)
@@ -46,11 +68,28 @@ class ChartViewModel(
     private val _pricePrecision = MutableStateFlow(2)
     val pricePrecision: StateFlow<Int> = _pricePrecision.asStateFlow()
 
+    /** 合约类别（加密 / 美股 / 商品），解读时按它选 prompt 的 kind。 */
+    private var symbolCategory = SymbolCategory.CRYPTO
+
+    /** 十字线当前选中的 K 线，解读时带上，让模型知道用户在看哪一根。 */
+    private var crosshair: ChartCrosshair? = null
+
+    /** 当前可视区间，用来告诉模型「用户看的是哪一段」。 */
+    private var visibleRange: ChartVisibleBars? = null
+
+    private var readJob: Job? = null
+
+    /** 上一次成功解读的输入签名；相同输入不重复调模型。 */
+    private var lastReadKey: String? = null
+
     init {
         viewModelScope.launch {
             runCatching { marketRepository.symbols() }.getOrNull()
                 ?.firstOrNull { it.symbol.equals(symbol, ignoreCase = true) }
-                ?.let { info -> _pricePrecision.value = info.pricePrecision }
+                ?.let { info ->
+                    _pricePrecision.value = info.pricePrecision
+                    symbolCategory = info.category
+                }
         }
 
         viewModelScope.launch {
@@ -64,14 +103,115 @@ class ChartViewModel(
         if (interval !in AppConstants.KLINE_INTERVALS) return
         if (interval == _state.value.interval) return
         settingsStore.lastInterval = interval
+        // 换周期后旧解读对不上新图，直接清掉，避免浮层里显示上一个周期的结论。
+        readJob?.cancel()
+        lastReadKey = null
         _state.update {
-            it.copy(interval = interval, klines = emptyList(), loading = true, error = null)
+            it.copy(
+                interval = interval,
+                klines = emptyList(),
+                loading = true,
+                error = null,
+                read = ChartReadUiState(),
+            )
         }
         intervalFlow.value = interval
     }
 
     fun retry() {
         reloadFlow.update { it + 1 }
+    }
+
+    /** 十字线移动；只记下来，不触发解读。 */
+    fun onCrosshairChange(crosshair: ChartCrosshair?) {
+        this.crosshair = crosshair
+    }
+
+    fun onVisibleRangeChange(range: ChartVisibleBars?) {
+        this.visibleRange = range
+    }
+
+    /**
+     * 点圆形按钮：打开浮层并解读当前图表。
+     *
+     * 是否复用上次结果由 [readKey] 决定：周期、最后一根已收盘 K 线、可视区间、
+     * 十字线选中的那根 K 线，任一项变了就重新问一次模型——用户拖动图表之后
+     * 想看的本来就是新位置的解读。
+     */
+    fun openChartRead(
+        indicators: List<String>,
+        forceRefresh: Boolean = false,
+    ) {
+        val snapshot = _state.value
+        if (!forceRefresh && snapshot.read.loading && snapshot.read.visible) {
+            // 正在解读时连点，不再叠一次请求。
+            return
+        }
+        if (snapshot.klines.isEmpty()) {
+            _state.update {
+                it.copy(read = it.read.copy(visible = true, error = "K 线还没加载完"))
+            }
+            return
+        }
+
+        val visible = visibleRange?.let {
+            ChartVisibleRange(
+                from = it.from,
+                to = it.to,
+                bars = snapshot.klines.count { kline -> kline.openTime in it.from..it.to },
+            )
+        }
+        val cursor = crosshair?.toCursor(snapshot.klines)
+        val key = readKey(
+            interval = snapshot.interval,
+            klines = snapshot.klines,
+            visible = visible,
+            cursor = cursor,
+            indicators = indicators,
+        )
+
+        if (!forceRefresh && key == lastReadKey && snapshot.read.result != null) {
+            _state.update { it.copy(read = it.read.copy(visible = true, error = null)) }
+            return
+        }
+
+        readJob?.cancel()
+        _state.update {
+            it.copy(read = it.read.copy(loading = true, visible = true, error = null))
+        }
+        readJob = viewModelScope.launch {
+            val result = runCatching {
+                insightRepository.readChart(
+                    symbol = symbol,
+                    kind = symbolCategory.insightKind() ?: InsightKind.CRYPTO,
+                    interval = snapshot.interval,
+                    klines = snapshot.klines,
+                    visible = visible,
+                    cursor = cursor,
+                    indicators = indicators,
+                    refresh = forceRefresh,
+                )
+            }
+            result.onSuccess { lastReadKey = key }
+            _state.update { state ->
+                if (state.interval != snapshot.interval) {
+                    // 期间切了周期，这次结果作废。
+                    state.copy(read = state.read.copy(loading = false))
+                } else {
+                    state.copy(
+                        read = state.read.copy(
+                            loading = false,
+                            result = result.getOrNull() ?: state.read.result,
+                            error = result.exceptionOrNull()?.message,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissChartRead() {
+        _state.update { it.copy(read = it.read.copy(visible = false)) }
     }
 
     /**
@@ -168,6 +308,54 @@ class ChartViewModel(
             )
         }
     }
+}
+
+/**
+ * 解读输入签名。只取会影响模型判断的部分：
+ * 周期、最后一根已收盘 K 线、可视区间、光标 K 线、启用的指标。
+ * 盘中价格每跳一次都重算会把模型调用打爆，所以不用实时价。
+ */
+internal fun readKey(
+    interval: String,
+    klines: List<Kline>,
+    visible: ChartVisibleRange?,
+    cursor: ChartCursor?,
+    indicators: List<String>,
+): String {
+    // REST 返回的最后一根也标了 isClosed，所以用 closeTime 判断更可靠：
+    // 只有真正收完的 K 线才算「新的一根」，否则每次行情推送都会换 key。
+    val now = System.currentTimeMillis()
+    val lastClosed = klines.lastOrNull { it.closeTime <= now }?.openTime ?: 0L
+    return buildString {
+        append(interval).append('|').append(lastClosed)
+        append('|').append(visible?.from ?: 0).append('-').append(visible?.to ?: 0)
+        append('|').append(cursor?.openTime ?: 0).append('@').append(cursor?.close ?: 0.0)
+        append('|').append(indicators.joinToString(","))
+    }
+}
+
+/** 十字线快照转成接口里的光标结构，顺带算出它在近 20 根区间里的位置。 */
+private fun ChartCrosshair.toCursor(klines: List<Kline>): ChartCursor {
+    val index = klines.indexOfFirst { it.openTime == openTime }
+    val window = if (index >= 0) {
+        klines.subList((index - 19).coerceAtLeast(0), index + 1)
+    } else {
+        emptyList()
+    }
+    val high = window.maxOfOrNull { it.high.toDouble() } ?: high
+    val low = window.minOfOrNull { it.low.toDouble() } ?: low
+    val span = high - low
+    val pos = if (span > 0.0) ((close - low) / span * 100).coerceIn(0.0, 100.0) else null
+    val volume = klines.firstOrNull { it.openTime == openTime }?.volume?.toDouble() ?: 0.0
+    return ChartCursor(
+        openTime = openTime,
+        open = open,
+        high = high,
+        low = low,
+        close = close,
+        volume = volume,
+        rangePosPct = pos,
+    )
 }
 
 /** 图表最多保留的 K 线数量，和 REST 上限保持一致，避免无限增长。 */

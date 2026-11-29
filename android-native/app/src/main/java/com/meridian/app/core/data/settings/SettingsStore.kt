@@ -96,6 +96,31 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_INTERVAL, safe).apply()
         }
 
+    /**
+     * 周期栏里常驻显示的周期，始终按周期从短到长排列。
+     *
+     * 默认给三个高频周期；至少保留一个——全都不选的话周期栏会空掉，
+     * 用户就没法切周期了。
+     */
+    fun visibleIntervals(): List<String> =
+        prefs.getString(KEY_VISIBLE_INTERVALS, null)
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.let { AppConstants.sortIntervals(it) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_VISIBLE_INTERVALS
+
+    /**
+     * 保存常驻周期，返回规范化后的列表（已按周期大小排序）。
+     *
+     * 调用方拿返回值刷新界面，避免界面上一时显示成勾选顺序、下次进来才变成周期顺序。
+     */
+    fun setVisibleIntervals(intervals: List<String>): List<String> {
+        val safe = AppConstants.sortIntervals(intervals).ifEmpty { DEFAULT_VISIBLE_INTERVALS }
+        prefs.edit().putString(KEY_VISIBLE_INTERVALS, safe.joinToString("\n")).apply()
+        return safe
+    }
+
     var showMa: Boolean
         get() = prefs.getBoolean(KEY_SHOW_MA, true)
         set(value) {
@@ -271,6 +296,7 @@ class SettingsStore(context: Context) {
         const val KEY_LEVERAGE = "last_leverage"
         const val KEY_SYMBOL = "last_symbol"
         const val KEY_INTERVAL = "last_interval"
+        const val KEY_VISIBLE_INTERVALS = "chart_visible_intervals"
         const val KEY_SHOW_MA = "chart_show_ma"
         const val KEY_SHOW_EMA = "chart_show_ema"
         const val KEY_SHOW_BOLL = "chart_show_boll"
@@ -280,6 +306,9 @@ class SettingsStore(context: Context) {
         const val KEY_BOLL_MULTIPLIER = "chart_boll_multiplier"
         const val KEY_FAVORITES = "favorites"
         const val DEFAULT_INTERVAL = "5m"
+
+        /** 周期栏默认常驻的三个高频周期。 */
+        val DEFAULT_VISIBLE_INTERVALS = listOf("15m", "1h", "4h")
         const val KEY_A_SHARE_FAVORITES = "a_share_favorites"
         const val KEY_TRADE_SYNC_AT = "trade_sync_at"
         const val KEY_COLOR_CONVENTION = "color_convention"

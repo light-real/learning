@@ -219,9 +219,9 @@ internal fun SettingRow(
 @Composable
 internal fun SettingOptionRow(
     title: String,
-    hint: String,
     selected: Boolean,
     onClick: () -> Unit,
+    hint: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -244,8 +244,10 @@ internal fun SettingOptionRow(
                 fontSize = 14.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(text = hint, color = CsColors.TextMuted, fontSize = 11.sp)
+            if (hint != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(text = hint, color = CsColors.TextMuted, fontSize = 11.sp)
+            }
         }
         if (trailing != null) {
             Spacer(modifier = Modifier.width(10.dp))
@@ -313,10 +315,10 @@ internal fun PriceColorPreview(upColor: Color, downColor: Color) {
 @Composable
 internal fun SettingsChoiceDialog(
     title: String,
-    subtitle: String,
     icon: ImageVector,
     onDismiss: () -> Unit,
     onClose: () -> Unit,
+    subtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     CsDialog(onDismissRequest = onDismiss) {

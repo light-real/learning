@@ -157,14 +157,6 @@ fun LeverageSheet(
                 text = "当前杠杆倍数最高可开：${maxNotional.money(0)} USDT",
                 color = CsColors.TextSecondary,
             )
-            BulletLine(
-                text = "杠杆调整会立即影响接下来的开仓",
-                color = CsColors.TextSecondary,
-            )
-            BulletLine(
-                text = "选择超过 10x 杠杆交易会增加强行平仓风险，请注意控制仓位。",
-                color = CsColors.TextSecondary,
-            )
 
             Spacer(modifier = Modifier.height(22.dp))
 
@@ -219,8 +211,7 @@ fun MarginModeSheet(
 
             MarginModeCard(
                 title = "全仓",
-                description = "保证金资产相同的全仓仓位共享该资产的全仓保证金。" +
-                    "在强平事件中，交易者可能会损失全部该保证金和该保证金资产下的所有全仓仓位。",
+                description = "全部可用余额共同承担强平风险。",
                 selected = current == MarginMode.CROSS,
                 onClick = { onSelect(MarginMode.CROSS) },
             )
@@ -229,18 +220,9 @@ fun MarginModeSheet(
 
             MarginModeCard(
                 title = "逐仓",
-                description = "一定数量保证金被分配到仓位上。如果仓位保证金亏损到低于维持保证金的水平，" +
-                    "仓位将被强平。逐仓下这个仓位的最大亏损就是这笔保证金。",
+                description = "本仓最大亏损即分配的保证金。",
                 selected = current == MarginMode.ISOLATED,
                 onClick = { onSelect(MarginMode.ISOLATED) },
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "* 调整保证金模式仅对当前合约生效。",
-                color = CsColors.TextFaint,
-                fontSize = 11.sp,
             )
 
             Spacer(modifier = Modifier.height(20.dp))

@@ -6,6 +6,7 @@ import com.meridian.app.core.data.network.HttpClient
 import com.meridian.app.core.data.network.HttpException
 import com.meridian.app.core.data.network.OpenInterestPoint
 import com.meridian.app.core.model.Account
+import com.meridian.app.core.model.Kline
 import com.meridian.app.core.model.Position
 import java.io.IOException
 import java.math.BigDecimal
@@ -186,8 +187,58 @@ class InsightRepository(
         )
     }
 
-    private fun buildPositionContext(position: Position, markPrice: BigDecimal): PositionContext =
-        PositionContext(
+    /**
+     * K 线页的「当前图表」解读。
+     *
+     * 和中短线研判分开：只发当前周期、当前可视区间和十字线选中的那根 K 线，
+     * 不掺资讯和资金费率。返回结构也更轻——一段结论 + 几条观察 + 关键位。
+     */
+    suspend fun readChart(
+        symbol: String,
+        kind: InsightKind,
+        interval: String,
+        klines: List<Kline>,
+        visible: ChartVisibleRange?,
+        cursor: ChartCursor?,
+        indicators: List<String>,
+        refresh: Boolean = false,
+    ): ChartRead {
+        val now = System.currentTimeMillis()
+        val features = SwingFeatureCalculator.snapshot(klines, now)
+            ?: throw IOException("K 线数据不足，无法解读")
+        val price = klines.lastOrNull()?.close?.toDouble() ?: 0.0
+        val request = ChartReadRequestDto(
+            symbol = symbol,
+            kind = kind.apiValue,
+            interval = interval,
+            price = price,
+            asOf = now,
+            visible = visible,
+            features = features,
+            indicators = indicators,
+            cursor = cursor,
+            refresh = refresh,
+        )
+        val body = post("/chart-read.php", json.encodeToString(request))
+        val dto = runCatching { json.decodeFromString<ChartReadResponseDto>(body) }.getOrNull()
+            ?: throw IOException("解读数据格式错误")
+        if (!dto.ok) throw IOException(dto.error ?: "解读失败")
+        val read = dto.read ?: throw IOException("解读结果为空")
+        return ChartRead(
+            stance = InsightStance.fromApi(read.stance),
+            confidence = read.confidence.coerceIn(0, 100),
+            summary = read.summary,
+            points = read.points,
+            support = read.support,
+            resistance = read.resistance,
+            risk = read.risk,
+            interval = read.interval.ifBlank { interval },
+            generatedAt = read.generatedAt,
+            cached = read.cached,
+        )
+    }
+
+    private fun buildPositionContext(position: Position, markPrice: BigDecimal): PositionContext =        PositionContext(
             side = position.side.name,
             quantity = position.quantity.toDouble(),
             entryPrice = position.entryPrice.toDouble(),

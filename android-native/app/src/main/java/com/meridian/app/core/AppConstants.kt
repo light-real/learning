@@ -26,6 +26,16 @@ object AppConstants {
 
     val KLINE_INTERVALS = listOf("5m", "15m", "30m", "1h", "4h", "8h", "1d", "1w", "1M")
 
+    /**
+     * 按周期从短到长排序，顺便过滤掉不认识的周期。
+     *
+     * 周期栏的排列必须跟周期大小走，不能跟勾选先后走：
+     * 先勾 1d 再勾 5m 的话，按勾选顺序摆出来会变成「1d 5m」，
+     * 读起来是反的，切周期时也容易点错。
+     */
+    fun sortIntervals(intervals: Collection<String>): List<String> =
+        KLINE_INTERVALS.filter { it in intervals }
+
     /** K 线指标默认参数。 */
     val DEFAULT_MA_PERIODS = listOf(5, 10, 20)
     val DEFAULT_EMA_PERIODS = listOf(12, 26)

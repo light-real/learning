@@ -48,9 +48,11 @@ import com.tradingview.lightweightcharts.api.series.enums.LineWidth
 import com.tradingview.lightweightcharts.api.series.models.CandlestickData
 import com.tradingview.lightweightcharts.api.series.models.HistogramData
 import com.tradingview.lightweightcharts.api.series.models.LineData
+import com.tradingview.lightweightcharts.api.series.models.MouseEventParams
 import com.tradingview.lightweightcharts.api.series.models.PriceFormat
 import com.tradingview.lightweightcharts.api.series.models.PriceScaleId
 import com.tradingview.lightweightcharts.api.series.models.Time
+import com.tradingview.lightweightcharts.api.series.models.TimeRange
 import com.tradingview.lightweightcharts.view.ChartsView
 import java.math.BigDecimal
 
@@ -65,6 +67,21 @@ data class ChartPriceLine(
 )
 
 enum class ChartPriceLineStyle { SOLID, DASHED, DOTTED, LARGE_DASHED }
+
+/** 十字线停在某根 K 线上时的快照；移出图表时为 null。 */
+data class ChartCrosshair(
+    val openTime: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+)
+
+/** 当前可视区间（毫秒）。 */
+data class ChartVisibleBars(
+    val from: Long,
+    val to: Long,
+)
 
 private fun ChartPriceLineStyle.toLibraryLineStyle(): LineStyle = when (this) {
     ChartPriceLineStyle.SOLID -> LineStyle.SOLID
@@ -92,6 +109,10 @@ fun LightweightKlineChart(
     indicatorSignature: String = "",
     /** AI 研判给出的价格线；空列表表示不画。 */
     priceLines: List<ChartPriceLine> = emptyList(),
+    /** 十字线落在某根 K 线上的回调；手指离开图表时回调 null。 */
+    onCrosshairChange: (ChartCrosshair?) -> Unit = {},
+    /** 可视区间变化回调，用来知道用户在看哪一段。 */
+    onVisibleRangeChange: (ChartVisibleBars?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -116,6 +137,8 @@ fun LightweightKlineChart(
     val latestKlines by rememberUpdatedState(klines)
     val latestIndicatorLines by rememberUpdatedState(indicatorLines)
     val latestEnabledIndicators by rememberUpdatedState(enabledIndicators)
+    val latestCrosshairCallback by rememberUpdatedState(onCrosshairChange)
+    val latestVisibleCallback by rememberUpdatedState(onVisibleRangeChange)
 
     var appliedSize by remember { mutableIntStateOf(0) }
     var appliedFirst by remember { mutableStateOf<Long?>(null) }
@@ -123,6 +146,8 @@ fun LightweightKlineChart(
     var appliedInterval by remember { mutableStateOf("") }
     var appliedPrecision by remember { mutableIntStateOf(-1) }
     var appliedIndicatorSignature by remember { mutableStateOf("") }
+    /** 上一次做过「重置缩放」的周期；换周期才重置，避免每次推送都打断用户缩放。 */
+    var appliedScaleInterval by remember { mutableStateOf("") }
 
     DisposableEffect(chartsView) {
         val listener: (ChartsView.State) -> Unit = { state ->
@@ -151,6 +176,55 @@ fun LightweightKlineChart(
         }
         chartsView.subscribeOnChartStateChange(listener)
         onDispose { chartsView.unsubscribeOnChartStateChange(listener) }
+    }
+
+    // 十字线 + 可视区间订阅。
+    // 这两个回调只用来告诉外面「用户在看哪根 K 线、哪一段」，
+    // 图表内部不因为回调变化重建，所以用 rememberUpdatedState 转发。
+    DisposableEffect(chartsView, isReady) {
+        if (!isReady) return@DisposableEffect onDispose { }
+
+        val crosshairListener: (MouseEventParams) -> Unit = { params ->
+            val time = params.time
+            // 正常情况下 seriesData 以 series uuid 为键；如果宿主版本对不上，
+            // 退回取第一条带 open 的（蜡烛图），成交量那条只有 value。
+            val data = params.seriesData
+            val bar = (
+                data?.firstOrNull { it.id == candleSeries?.uuid }
+                    ?: data?.firstOrNull { it.prices.open != null }
+                )?.prices
+            val openTime = (time as? Time.Utc)?.timestamp
+            if (openTime == null || bar == null) {
+                latestCrosshairCallback(null)
+            } else {
+                latestCrosshairCallback(
+                    ChartCrosshair(
+                        openTime = openTime * 1_000L,
+                        open = bar.open?.toDouble() ?: 0.0,
+                        high = bar.high?.toDouble() ?: 0.0,
+                        low = bar.low?.toDouble() ?: 0.0,
+                        close = bar.close?.toDouble() ?: 0.0,
+                    ),
+                )
+            }
+        }
+        // 传 null 表示整个图表被清空 / 还没渲染出区间。
+        val visibleListener: (TimeRange?) -> Unit = { range ->
+            val from = (range?.from as? Time.Utc)?.timestamp
+            val to = (range?.to as? Time.Utc)?.timestamp
+            latestVisibleCallback(
+                if (from == null || to == null) null
+                else ChartVisibleBars(from * 1_000L, to * 1_000L),
+            )
+        }
+
+        chartsView.api.subscribeCrosshairMove(crosshairListener)
+        chartsView.api.timeScale.subscribeVisibleTimeRangeChange(visibleListener)
+        onDispose {
+            chartsView.api.unsubscribeCrosshairMove(crosshairListener)
+            chartsView.api.timeScale.unsubscribeVisibleTimeRangeChange(visibleListener)
+            latestCrosshairCallback(null)
+        }
     }
 
     // 图表就绪后创建系列；整个页面生命周期内只创建一次。
@@ -230,7 +304,10 @@ fun LightweightKlineChart(
                 minBarSpacing = 2f
             }
             crosshair = crosshairOptions {
-                mode = CrosshairMode.MAGNET
+                // NORMAL 而不是 MAGNET：磁吸模式会把十字线强制吸附到最近一根 K 线的
+                // 开盘/收盘价上，手指停在两根 K 线之间时线会「跳」，没法看任意位置的价位。
+                // 普通模式下横线和竖线都跟着手指自由移动。
+                mode = CrosshairMode.NORMAL
                 vertLine = crosshairLineOptions {
                     color = IntColor(chartFaint.toArgb())
                     labelBackgroundColor = IntColor(chartLabelBackground.toArgb())
@@ -361,6 +438,16 @@ fun LightweightKlineChart(
                     lineSeries.update(points.last().toLineData())
                 }
             }
+        }
+
+        // 换周期后回到默认缩放。
+        // 时间轴是按「逻辑索引」保存可视区间的：不重置的话，新周期会沿用上一个周期的
+        // 缩放和滚动位置（比如在 15m 上放大过再切到 1d，就只剩几根 K 线），
+        // 看起来像「没有适配屏幕」。resetTimeScale 会把间距和右侧留白恢复成
+        // 上面 timeScaleOptions 里的值，并贴住最新一根。
+        if (appliedScaleInterval != interval) {
+            appliedScaleInterval = interval
+            chartsView.api.timeScale.resetTimeScale()
         }
 
         appliedSize = klines.size

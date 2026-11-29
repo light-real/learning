@@ -63,6 +63,37 @@ App 先在本地拉 Binance 4h / 1d K 线，算好 EMA、RSI、MACD、ATR、量�
   服务端会校验动作与持仓方向，不允许反向开仓
 - A 股没有 K 线数据源，仍走纯资讯路径，不接收仓位
 
+### POST /chart-read.php
+
+K 线页的「解读当前图表」：只解释用户正在看的这一段行情，不预设持仓周期、不给交易计划，
+和 `/analyze.php` 是两件事。
+
+```json
+{
+  "symbol": "BTCUSDT", "kind": "crypto", "interval": "1h",
+  "price": 91234.5, "asOf": 1764300000000,
+  "visible": {"from": 1764200000000, "to": 1764300000000, "bars": 120},
+  "features": { "lastClosedOpenTime": 1764288000000, "...": "..." },
+  "indicators": ["MA", "EMA"],
+  "cursor": {
+    "openTime": 1764288000000, "open": 91000, "high": 91500,
+    "low": 90800, "close": 91234.5, "volume": 1200,
+    "rangePosPct": 62.4
+  },
+  "refresh": false
+}
+```
+
+- `features` 是以**当前周期**算出的特征，结构同 `/analyze.php` 的 `h4` / `d1`
+- `visible` 是屏幕上的可视区间，`cursor` 是十字线停留的那根 K 线；两者都可为 `null`
+- `indicators` 是图上已启用的指标标签，只作上下文，不参与计算
+- 响应 `{ok, read:{stance, confidence, summary, points[], support[], resistance[], risk, interval, generatedAt, cached}}`
+- 缓存 30 分钟，key 为「周期 + 最后一根已收盘 K 线 + 可视区间 + 光标 K 线」；
+  `refresh: true` 绕过缓存
+- 输出约束里明确禁止买卖建议、目标价、仓位和杠杆
+- 只依赖 `_lib.php` 的 `require_token` / `cache_*` / `deepseek_key` / `shorten`，
+  其余辅助函数在文件内自带，不依赖 `analyze.php`
+
 ### GET /analyze.php（兼容旧版）
 
 ```
@@ -93,7 +124,7 @@ chmod 640 /etc/meridian-ai.php
 ## 缓存目录
 
 ```bash
-mkdir -p /var/cache/meridian-ai/{news,feed,names,analysis}
+mkdir -p /var/cache/meridian-ai/{news,feed,names,analysis,chartread}
 chown -R www-data:www-data /var/cache/meridian-ai
 ```
 

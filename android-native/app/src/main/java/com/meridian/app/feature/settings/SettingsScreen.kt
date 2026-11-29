@@ -39,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -172,37 +171,22 @@ fun SettingsScreen() {
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             // 页头：设置页原来一进来就是第一组设置项，没有标题也没有定位感。
-            // 这里补一行大标题，下面带当前版本，长列表滚动时也能记住自己在哪。
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "设置",
-                        color = CsColors.TextPrimary,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = "Meridian v${BuildConfig.VERSION_NAME}",
-                        color = CsColors.TextMuted,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.2.sp,
-                    )
-                }
-            }
+            Text(
+                text = "设置",
+                modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 2.dp),
+                color = CsColors.TextPrimary,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+            )
 
             SettingsSection(title = "偏好设置") {
                 SettingsGroup {
+                    // 当前值放在行尾，不再用「当前：xxx」的副标题占一整行。
                     SettingRow(
                         icon = Icons.Outlined.Palette,
                         title = "涨跌颜色",
-                        subtitle = "当前：" + if (colorConvention == PriceColorConvention.RED_UP) {
+                        value = if (colorConvention == PriceColorConvention.RED_UP) {
                             "红涨绿跌"
                         } else {
                             "绿涨红跌"
@@ -215,7 +199,7 @@ fun SettingsScreen() {
                     SettingRow(
                         icon = Icons.Outlined.DarkMode,
                         title = "主题",
-                        subtitle = "当前：" + themeMode.label,
+                        value = themeMode.label,
                         iconTint = CsColors.Primary,
                         iconBackground = CsColors.Primary.copy(alpha = 0.12f),
                         onClick = { showThemeDialog = true },
@@ -224,7 +208,6 @@ fun SettingsScreen() {
                     SettingRow(
                         icon = Icons.Outlined.NotificationsActive,
                         title = "后台监控",
-                        subtitle = "有持仓或挂单时检查强平、止盈止损",
                         switch = monitorEnabled,
                         iconTint = if (monitorEnabled) CsColors.Up else CsColors.TextMuted,
                         iconBackground = if (monitorEnabled) {
@@ -240,7 +223,6 @@ fun SettingsScreen() {
                     SettingRow(
                         icon = Icons.Outlined.Notifications,
                         title = "资讯提醒",
-                        subtitle = "自选出现重要消息时通知，App 运行期间生效",
                         switch = newsNotifications,
                         iconTint = if (newsNotifications) CsColors.Primary else CsColors.TextMuted,
                         iconBackground = if (newsNotifications) {
@@ -277,7 +259,6 @@ fun SettingsScreen() {
                     SettingRow(
                         icon = Icons.Outlined.CloudDownload,
                         title = "从服务器恢复",
-                        subtitle = "用最近一次备份覆盖本机合约和 A 股账户",
                         iconTint = CsColors.Primary,
                         iconBackground = CsColors.Primary.copy(alpha = 0.12f),
                         loading = state.restoring,
@@ -291,7 +272,6 @@ fun SettingsScreen() {
                     SettingRow(
                         icon = Icons.Outlined.Refresh,
                         title = "重置合约账户",
-                        subtitle = "清空合约持仓和记录，恢复 10,000 USDT",
                         danger = true,
                         onClick = { showResetDialog = true },
                     )
@@ -299,7 +279,6 @@ fun SettingsScreen() {
                     SettingRow(
                         icon = Icons.Outlined.Refresh,
                         title = "重置 A 股账户",
-                        subtitle = "清空 A 股持仓和记录，恢复 100,000 CNY",
                         danger = true,
                         onClick = { showResetAShareDialog = true },
                     )
@@ -327,7 +306,6 @@ fun SettingsScreen() {
                     SettingRow(
                         icon = Icons.Outlined.SystemUpdate,
                         title = "检查更新",
-                        subtitle = "当前版本 ${BuildConfig.VERSION_NAME}",
                         value = updateValue,
                         valueColor = updateValueColor,
                         iconTint = CsColors.Primary,
@@ -362,14 +340,12 @@ fun SettingsScreen() {
     if (showColorDialog) {
         SettingsChoiceDialog(
             title = "涨跌颜色",
-            subtitle = "数字资产和美股习惯绿涨红跌，A 股习惯红涨绿跌",
             icon = Icons.Outlined.Palette,
             onDismiss = { showColorDialog = false },
             onClose = { showColorDialog = false },
         ) {
             SettingOptionRow(
                 title = "绿涨红跌",
-                hint = "加密货币 / 美股习惯",
                 selected = colorConvention == PriceColorConvention.GREEN_UP,
                 onClick = {
                     container.settingsStore.setColorConvention(PriceColorConvention.GREEN_UP)
@@ -379,7 +355,6 @@ fun SettingsScreen() {
             )
             SettingOptionRow(
                 title = "红涨绿跌",
-                hint = "A 股习惯",
                 selected = colorConvention == PriceColorConvention.RED_UP,
                 onClick = {
                     container.settingsStore.setColorConvention(PriceColorConvention.RED_UP)
@@ -393,7 +368,6 @@ fun SettingsScreen() {
     if (showThemeDialog) {
         SettingsChoiceDialog(
             title = "主题",
-            subtitle = "默认跟随手机系统，也可以固定亮色或暗色",
             icon = Icons.Outlined.DarkMode,
             onDismiss = { showThemeDialog = false },
             onClose = { showThemeDialog = false },
@@ -401,11 +375,6 @@ fun SettingsScreen() {
             ThemeMode.entries.forEach { mode ->
                 SettingOptionRow(
                     title = mode.label,
-                    hint = when (mode) {
-                        ThemeMode.SYSTEM -> "跟随手机的深色设置"
-                        ThemeMode.LIGHT -> "始终使用浅色"
-                        ThemeMode.DARK -> "始终使用深色"
-                    },
                     selected = themeMode == mode,
                     onClick = {
                         container.settingsStore.setThemeMode(mode)
@@ -465,19 +434,12 @@ fun SettingsScreen() {
         CsDialog(onDismissRequest = { showAboutDialog = false }) {
             CsDialogHeader(
                 title = "Meridian",
-                subtitle = "虚拟交易练习盘 · v${BuildConfig.VERSION_NAME}",
+                subtitle = "v${BuildConfig.VERSION_NAME}",
                 icon = Icons.Outlined.Info,
                 iconTint = CsColors.TextSecondary,
                 iconBackground = CsColors.SurfaceVariant,
             )
             Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "USDT 永续合约 + A 股现货交易 App，支持做多 / 做空、杠杆、强平、止盈止损、A 股 T+1。",
-                color = CsColors.TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -530,12 +492,6 @@ fun SettingsScreen() {
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "安装后本机的账户和交易记录会保留。",
-                color = CsColors.TextMuted,
-                fontSize = 10.sp,
-            )
             Spacer(modifier = Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CsDialogButton(
@@ -583,12 +539,6 @@ fun SettingsScreen() {
                 color = CsColors.Primary,
                 trackColor = CsColors.SurfaceVariant,
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "下载完成后会校验安装包完整性，校验失败不会安装。",
-                color = CsColors.TextMuted,
-                fontSize = 10.sp,
-            )
             Spacer(modifier = Modifier.height(18.dp))
             CsDialogButton(
                 text = "取消下载",
@@ -606,13 +556,6 @@ fun SettingsScreen() {
                 subtitle = "Meridian ${readyUpdate.manifest.versionName} 已就绪",
                 icon = Icons.Outlined.CheckCircle,
                 trailing = { VersionBadge(readyUpdate.manifest.versionName) },
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "安装包已通过完整性校验，安装后账户和交易记录会保留。",
-                color = CsColors.TextSecondary,
-                fontSize = 12.sp,
-                lineHeight = 19.sp,
             )
             Spacer(modifier = Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -638,7 +581,6 @@ fun SettingsScreen() {
         CsDialog(onDismissRequest = { showUpdateDialog = false }) {
             CsDialogHeader(
                 title = if (failedUpdate.retryDownload) "下载失败" else "检查更新失败",
-                subtitle = "没有更新到本机，可以重试",
                 icon = Icons.Outlined.ErrorOutline,
                 iconTint = CsColors.Down,
                 iconBackground = CsColors.DownSoft,
@@ -674,7 +616,6 @@ fun SettingsScreen() {
         CsDialog(onDismissRequest = { showInstallPermissionDialog = false }) {
             CsDialogHeader(
                 title = "允许安装更新",
-                subtitle = "系统权限",
                 icon = Icons.Outlined.SystemUpdate,
             )
             Spacer(modifier = Modifier.height(16.dp))

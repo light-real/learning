@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -34,16 +33,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
@@ -52,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -62,7 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -71,6 +66,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -114,6 +111,7 @@ fun ChartScreen(
                 symbol = symbol,
                 marketRepository = container.marketRepository,
                 settingsStore = container.settingsStore,
+                insightRepository = container.insightRepository,
             )
         },
     )
@@ -157,6 +155,10 @@ fun ChartScreen(
             if (showBoll) add(ChartIndicator.BOLL)
         }
     }
+    // 周期栏常驻哪些周期由用户勾选决定，存到设置里跨会话保留。
+    var visibleIntervals by remember {
+        mutableStateOf(container.settingsStore.visibleIntervals())
+    }
 
     // K 线页固定横屏，退出时恢复原来的方向。
     KeepScreenLandscape()
@@ -194,27 +196,54 @@ fun ChartScreen(
                 Text(
                     text = symbol.uppercase(),
                     color = CsColors.TextPrimary,
-                    fontSize = 18.sp,
+                    // 标题行要塞下返回键、币种、周期栏和指标栏，字号压到 15sp 才够。
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "永续",
-                    color = CsColors.TextMuted,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(CsColors.SurfaceVariant)
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                // 横屏高度有限，周期选择直接放进标题行，省出一整行给图表。
+                // 「永续」标签省掉了：这个页面只会从永续合约进，
+                // 标签不提供新信息，却占着标题行最紧张的横向空间。
+                Spacer(modifier = Modifier.width(8.dp))
+                // 横屏高度有限，周期和指标都挤在标题行里，省出整行给图表。
+                // 周期栏只放用户勾选的几个，其余收在「更多」里。
                 IntervalSelector(
-                    intervals = AppConstants.KLINE_INTERVALS,
+                    intervals = visibleIntervals,
+                    allIntervals = AppConstants.KLINE_INTERVALS,
                     selected = chart.interval,
                     onSelect = viewModel::setInterval,
-                    modifier = Modifier.weight(1f),
+                    onVisibleChange = { updated ->
+                        // 用写回后的规范化列表刷新界面：按勾选顺序会排成「1d 5m」这种反的。
+                        visibleIntervals = container.settingsStore.setVisibleIntervals(updated)
+                    },
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                // 指标跟在周期右侧：默认只露一个，多选时收在「更多」里。
+                IndicatorBar(
+                    indicators = indicators,
+                    enabled = enabledIndicators,
+                    pricePrecision = pricePrecision,
+                    onToggle = { indicator, value ->
+                        when (indicator) {
+                            ChartIndicator.MA -> {
+                                showMa = value
+                                container.settingsStore.showMa = value
+                            }
+
+                            ChartIndicator.EMA -> {
+                                showEma = value
+                                container.settingsStore.showEma = value
+                            }
+
+                            ChartIndicator.BOLL -> {
+                                showBoll = value
+                                container.settingsStore.showBoll = value
+                            }
+                        }
+                    },
+                    onConfigure = { configuring = it },
+                    // 吃掉标题行剩余宽度：币种名很长或周期勾得多时，
+                    // 指标栏会被压缩，而不是被整体挤出屏幕。
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
 
@@ -238,35 +267,9 @@ fun ChartScreen(
                         enabledIndicators = enabledIndicators,
                         indicatorSignature = indicators.signature,
                         priceLines = aiPriceLines,
+                        onCrosshairChange = viewModel::onCrosshairChange,
+                        onVisibleRangeChange = viewModel::onVisibleRangeChange,
                         modifier = Modifier.fillMaxSize(),
-                    )
-
-                    IndicatorOverlay(
-                        indicators = indicators,
-                        enabled = enabledIndicators,
-                        pricePrecision = pricePrecision,
-                        onToggle = { indicator, value ->
-                            when (indicator) {
-                                ChartIndicator.MA -> {
-                                    showMa = value
-                                    container.settingsStore.showMa = value
-                                }
-
-                                ChartIndicator.EMA -> {
-                                    showEma = value
-                                    container.settingsStore.showEma = value
-                                }
-
-                                ChartIndicator.BOLL -> {
-                                    showBoll = value
-                                    container.settingsStore.showBoll = value
-                                }
-                            }
-                        },
-                        onConfigure = { configuring = it },
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 8.dp, top = 6.dp),
                     )
 
                     when {
@@ -283,9 +286,40 @@ fun ChartScreen(
                             modifier = Modifier.align(Alignment.Center),
                         )
                     }
+
+                    // 有数据才显示解读按钮：空图上解读没有意义。
+                    if (chart.klines.isNotEmpty()) {
+                        FloatingAiButton(
+                            onClick = {
+                                viewModel.openChartRead(
+                                    indicators = enabledIndicators
+                                        .sortedBy { it.ordinal }
+                                        .map { it.label },
+                                )
+                            },
+                            loading = chart.read.loading,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (chart.read.visible) {
+        ChartReadDialog(
+            read = chart.read.result,
+            loading = chart.read.loading,
+            error = chart.read.error,
+            interval = chart.interval,
+            pricePrecision = pricePrecision,
+            onRefresh = {
+                viewModel.openChartRead(
+                    indicators = enabledIndicators.sortedBy { it.ordinal }.map { it.label },
+                    forceRefresh = true,
+                )
+            },
+            onDismiss = viewModel::dismissChartRead,
+        )
     }
 
     val activeConfig = configuring
@@ -294,7 +328,7 @@ fun ChartScreen(
             when (activeConfig) {
                 ChartIndicator.MA -> IndicatorParamsDialog(
                     title = "MA 参数",
-                    subtitle = "三条均线周期，${AppConstants.MIN_INDICATOR_PERIOD}–" +
+                    subtitle = "范围 ${AppConstants.MIN_INDICATOR_PERIOD}–" +
                         "${AppConstants.MAX_INDICATOR_PERIOD}",
                     fields = listOf(
                         ParamField("周期 1", maPeriods[0].toString(), decimal = false),
@@ -314,7 +348,7 @@ fun ChartScreen(
 
                 ChartIndicator.EMA -> IndicatorParamsDialog(
                     title = "EMA 参数",
-                    subtitle = "两条指数均线周期，${AppConstants.MIN_INDICATOR_PERIOD}–" +
+                    subtitle = "范围 ${AppConstants.MIN_INDICATOR_PERIOD}–" +
                         "${AppConstants.MAX_INDICATOR_PERIOD}",
                     fields = listOf(
                         ParamField("快线周期", emaPeriods[0].toString(), decimal = false),
@@ -333,8 +367,8 @@ fun ChartScreen(
 
                 ChartIndicator.BOLL -> IndicatorParamsDialog(
                     title = "BOLL 参数",
-                    subtitle = "周期 ${AppConstants.MIN_INDICATOR_PERIOD}–" +
-                        "${AppConstants.MAX_INDICATOR_PERIOD}，倍数 " +
+                    subtitle = "范围 ${AppConstants.MIN_INDICATOR_PERIOD}–" +
+                        "${AppConstants.MAX_INDICATOR_PERIOD} · 倍数 " +
                         "${AppConstants.MIN_BOLL_MULTIPLIER}–${AppConstants.MAX_BOLL_MULTIPLIER}",
                     fields = listOf(
                         ParamField("周期", bollPeriod.toString(), decimal = false),
@@ -362,25 +396,30 @@ fun ChartScreen(
 }
 
 /**
- * K 线周期选择：一整条胶囊里用滑动的高亮块标示当前周期。
- * 相比一排独立的 chip，选中态是「滑过去」的，视觉上更像一个整体控件。
+ * K 线周期栏。
+ *
+ * 只放用户勾选过的周期（默认 15m / 1h / 4h 三个），其余收进右侧的「更多」。
+ * 九个周期全摆出来时每个只剩 30 多 dp，横屏下挤成一条细线；
+ * 而实际切换大多集中在几个常用周期上，没必要让低频的常驻占位。
+ *
+ * 「更多」里既能直接切到任意周期，也能勾选哪些周期常驻在栏里。
  */
 @Composable
 private fun IntervalSelector(
     intervals: List<String>,
+    allIntervals: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
+    onVisibleChange: (List<String>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (intervals.isEmpty()) return
+    if (allIntervals.isEmpty()) return
     val haptic = LocalHapticFeedback.current
-    val selectedIndex = intervals.indexOf(selected).coerceAtLeast(0)
+    var moreExpanded by remember { mutableStateOf(false) }
     val primary = CsColors.Primary
     val onPrimary = CsColors.OnPrimary
-
     val trackShape = RoundedCornerShape(12.dp)
     val thumbShape = RoundedCornerShape(9.dp)
-    // 高亮块用主色的深浅渐变，比纯色更有厚度感。
     val primaryDeep = Color(
         red = primary.red * 0.78f,
         green = primary.green * 0.78f,
@@ -388,73 +427,191 @@ private fun IntervalSelector(
         alpha = primary.alpha,
     )
 
-    BoxWithConstraints(
-        modifier = modifier
-            .height(34.dp)
-            .clip(trackShape)
-            .background(CsColors.SurfaceVariant)
-            .border(1.dp, CsColors.Border, trackShape)
-            .padding(3.dp),
-    ) {
-        val itemWidth = maxWidth / intervals.size
-        val offsetX by animateDpAsState(
-            targetValue = itemWidth * selectedIndex,
-            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-            label = "intervalThumb",
-        )
+    // 当前周期若不在常驻列表里（比如从「更多」里切到一个没勾选的），
+    // 临时把它插进来，否则栏里没有任何高亮块，看不出现在是什么周期。
+    // 插入后仍按周期大小排，不能因为它「临时」就扔到最前面。
+    val shown = remember(intervals, selected) {
+        if (selected in intervals) intervals else AppConstants.sortIntervals(intervals + selected)
+    }
 
-        Box(
-            modifier = Modifier
-                .offset(x = offsetX)
-                .width(itemWidth)
-                .fillMaxHeight()
-                .shadow(
-                    elevation = 6.dp,
-                    shape = thumbShape,
-                    ambientColor = primary.copy(alpha = 0.35f),
-                    spotColor = primary.copy(alpha = 0.45f),
+    Box(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 每格固定 40dp，整个周期栏的宽度由勾选数量决定，不再撑满可用空间——
+            // 之前用 BoxWithConstraints + weight 会吃掉整行宽度，把右侧的指标栏挤没。
+            val itemWidth = 40.dp
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .width(itemWidth * shown.size + 4.dp)
+                    .clip(trackShape)
+                    .background(CsColors.SurfaceVariant)
+                    .border(1.dp, CsColors.Border, trackShape)
+                    .padding(2.dp),
+            ) {
+                val selectedIndex = shown.indexOf(selected).coerceAtLeast(0)
+                val offsetX by animateDpAsState(
+                    targetValue = itemWidth * selectedIndex,
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                    label = "intervalThumb",
                 )
-                .clip(thumbShape)
-                .background(Brush.verticalGradient(listOf(primary, primaryDeep)))
-                .border(
-                    width = 1.dp,
-                    color = Color.White.copy(alpha = if (CsColors.IsDark) 0.14f else 0.24f),
-                    shape = thumbShape,
-                ),
-        )
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            intervals.forEach { interval ->
-                val isSelected = interval == selected
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected) onPrimary else CsColors.TextMuted,
-                    animationSpec = tween(durationMillis = 220),
-                    label = "intervalText",
-                )
                 Box(
                     modifier = Modifier
+                        .offset(x = offsetX)
                         .width(itemWidth)
                         .fillMaxHeight()
                         .clip(thumbShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
+                        .background(Brush.verticalGradient(listOf(primary, primaryDeep)))
+                        .border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = if (CsColors.IsDark) 0.14f else 0.24f),
+                            shape = thumbShape,
+                        ),
+                )
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    shown.forEach { interval ->
+                        val isSelected = interval == selected
+                        val textColor by animateColorAsState(
+                            targetValue = if (isSelected) onPrimary else CsColors.TextMuted,
+                            animationSpec = tween(durationMillis = 200),
+                            label = "intervalText",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(itemWidth)
+                                .fillMaxHeight()
+                                .clip(thumbShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    if (!isSelected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onSelect(interval)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            if (!isSelected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onSelect(interval)
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = interval,
-                        color = textColor,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        letterSpacing = 0.2.sp,
-                        maxLines = 1,
+                            Text(
+                                text = interval,
+                                color = textColor,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // 「更多」：点开是全部周期，勾选框控制哪些常驻。
+            // 只留箭头不放文字——标题行宽度紧张，三个周期 + 指标已经快占满。
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(CsColors.SurfaceVariant)
+                    .border(1.dp, CsColors.Border, RoundedCornerShape(9.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { moreExpanded = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.ExpandMore,
+                        contentDescription = "更多周期",
+                        tint = CsColors.TextSecondary,
+                        modifier = Modifier.size(15.dp),
                     )
+                }
+            }
+        }
+
+        DropdownMenu(
+            expanded = moreExpanded,
+            onDismissRequest = { moreExpanded = false },
+            shape = RoundedCornerShape(12.dp),
+            containerColor = CsColors.SurfaceElevated,
+            border = BorderStroke(1.dp, CsColors.Border),
+            offset = DpOffset(0.dp, 4.dp),
+        ) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                allIntervals.forEach { interval ->
+                    val visible = interval in intervals
+                    val isSelected = interval == selected
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                // 点行主体 = 切到这个周期。
+                                moreExpanded = false
+                                if (!isSelected) onSelect(interval)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // 常驻勾选框。至少保留一个，否则周期栏会空掉。
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (visible) primary else CsColors.BorderStrong,
+                                    shape = RoundedCornerShape(5.dp),
+                                )
+                                .background(
+                                    if (visible) {
+                                        primary.copy(alpha = 0.14f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    val next = if (visible) {
+                                        intervals - interval
+                                    } else {
+                                        intervals + interval
+                                    }
+                                    if (next.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onVisibleChange(next)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (visible) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = primary,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(9.dp))
+                        Text(
+                            text = interval,
+                            color = if (isSelected) primary else CsColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            Text(text = "当前", color = primary, fontSize = 9.sp)
+                        }
+                    }
                 }
             }
         }
@@ -568,16 +725,15 @@ private fun formatMultiplier(value: Double): String =
     String.format(Locale.ROOT, "%.2f", value).trimEnd('0').trimEnd('.')
 
 /**
- * 图表左上角的指标面板。
+ * 指标栏，跟在周期栏右侧。
  *
- * 已启用的指标常驻显示——它们的实时数值正是用户开这个面板要看的东西，
- * 收起来等于每次都得先点一下才能看到，没有意义。
- * 只有未启用的指标收在「添加指标」下面，避免一排没用到的名字一直占着图。
+ * 默认只露第一个已启用的指标（连同它的实时数值），
+ * 多选时其余收进「更多」——标题行只有一行高度，全部铺开会把周期挤没。
  *
- * 一个指标都没启用时收成一枚小胶囊，点开展示全部可选指标。
+ * 「更多」里可以开关任意指标、进参数设置，也可以直接看到各条线的数值。
  */
 @Composable
-private fun IndicatorOverlay(
+private fun IndicatorBar(
     indicators: ChartIndicators,
     enabled: Set<ChartIndicator>,
     pricePrecision: Int,
@@ -586,282 +742,194 @@ private fun IndicatorOverlay(
     modifier: Modifier = Modifier,
 ) {
     val enabledList = remember(enabled) { ChartIndicator.entries.filter { it in enabled } }
-    val disabledList = remember(enabled) { ChartIndicator.entries.filter { it !in enabled } }
-    // 未启用的指标是否展开；默认收起。
-    var showDisabled by rememberSaveable { mutableStateOf(false) }
+    var moreExpanded by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
-    // 从「一个都没启用」的列表里勾上一个之后，会切到「已启用 + 添加指标」形态。
-    // 这时把展开态收回来，否则未启用列表会凭空展开——用户并没有点过「添加指标」。
-    LaunchedEffect(enabledList.isNotEmpty()) {
-        if (enabledList.isNotEmpty()) showDisabled = false
-    }
+    // 栏上常驻展示的那一个：已启用里的第一个；一个都没启用时显示入口。
+    val primary = enabledList.firstOrNull()
 
-    // 一个都没启用：收成胶囊，别让一个空面板占着图。
-    // 从胶囊点开时把 showDisabled 置真，直接进入「选择指标」的状态。
-    if (enabledList.isEmpty() && !showDisabled) {
-        CollapsedIndicatorPill(
-            onExpand = { showDisabled = true },
-            modifier = modifier,
-        )
-        return
-    }
-
-    // 没有任何启用项、但用户点了胶囊：直接把全部指标铺开，
-    // 这时不需要「添加指标」这层折叠——本来就没有已启用项可折叠。
-    val listingAll = enabledList.isEmpty()
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = CsColors.Surface.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, CsColors.Border),
-        shadowElevation = 4.dp,
-    ) {
-        Column(
+    Box(modifier = modifier) {
+        Box(
             modifier = Modifier
-                // 限宽 + 限高：横屏图表空间宝贵，指标再多也不会铺满整张图，
-                // 超出时面板内部滚动。
-                .widthIn(max = 260.dp)
-                .heightIn(max = 220.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .height(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(CsColors.SurfaceVariant)
+                .border(1.dp, CsColors.Border, RoundedCornerShape(9.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { moreExpanded = true }
+                .padding(horizontal = 7.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            if (listingAll) {
-                ChartIndicator.entries.forEach { indicator ->
-                    IndicatorRow(
-                        indicator = indicator,
-                        lines = indicators.group(indicator),
-                        selected = false,
-                        pricePrecision = pricePrecision,
-                        onToggle = { onToggle(indicator, true) },
-                        onConfigure = { onConfigure(indicator) },
-                    )
-                }
-            } else {
-                // 已启用：常驻，不折叠。
-                enabledList.forEach { indicator ->
-                    IndicatorRow(
-                        indicator = indicator,
-                        lines = indicators.group(indicator),
-                        selected = true,
-                        pricePrecision = pricePrecision,
-                        onToggle = { onToggle(indicator, false) },
-                        onConfigure = { onConfigure(indicator) },
-                    )
-                }
-
-                // 未启用：收在分隔线下面。
-                if (disabledList.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (primary != null) {
                     Box(
                         modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(primary.color),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = primary.label,
+                        color = primary.color,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    // 这个指标下的每一条线都要露出来：MA 是 5/10/20 三条，
+                    // 只显示第一条会让用户以为 MA10 / MA20 没有数据。
+                    indicators.group(primary).forEach { line ->
+                        val value = line.points.lastOrNull()?.value ?: return@forEach
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = line.shortLabel(primary),
+                            color = line.color.copy(alpha = 0.75f),
+                            fontSize = 8.sp,
+                            maxLines = 1,
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = value.priced(pricePrecision),
+                            color = CsColors.TextSecondary,
+                            style = CsNumericTextStyle.copy(fontSize = 9.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            // 高精度币种（6-8 位小数）的数值很长，
+                            // 限宽后让它在自己的格子里截断，不挤掉后面的线。
+                            modifier = Modifier.widthIn(max = 58.dp),
+                        )
+                    }
+                    // 还有别的已启用指标时给个「+N」，提示点开能看到更多。
+                    if (enabledList.size > 1) {
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "+${enabledList.size - 1}",
+                            color = CsColors.Primary,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = CsColors.TextMuted,
+                        modifier = Modifier.size(11.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "指标",
+                        color = CsColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = "指标设置",
+                    tint = CsColors.TextFaint,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = moreExpanded,
+            onDismissRequest = { moreExpanded = false },
+            shape = RoundedCornerShape(12.dp),
+            containerColor = CsColors.SurfaceElevated,
+            border = BorderStroke(1.dp, CsColors.Border),
+            offset = DpOffset(0.dp, 4.dp),
+        ) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                ChartIndicator.entries.forEach { indicator ->
+                    val selected = indicator in enabled
+                    // 已启用的指标把每条线的数值都列出来（MA5 / MA10 / MA20…），
+                    // 一行一个指标名 + 右侧若干组「周期 数值」。
+                    val lines = indicators.group(indicator)
+                    Row(
+                        modifier = Modifier
                             .fillMaxWidth()
-                            .height(1.dp)
-                            .background(CsColors.Border),
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    DisabledIndicatorsToggle(
-                        count = disabledList.size,
-                        expanded = showDisabled,
-                        onClick = { showDisabled = !showDisabled },
-                    )
-                    if (showDisabled) {
-                        disabledList.forEach { indicator ->
-                            IndicatorRow(
-                                indicator = indicator,
-                                lines = indicators.group(indicator),
-                                selected = false,
-                                pricePrecision = pricePrecision,
-                                onToggle = { onToggle(indicator, true) },
-                                onConfigure = { onConfigure(indicator) },
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggle(indicator, !selected)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (selected) indicator.color else CsColors.TextFaint,
+                                ),
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = indicator.label,
+                            color = if (selected) indicator.color else CsColors.TextFaint,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        // 已启用时把每条线的最新值横向排开，切换前就能对比。
+                        if (selected) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                lines.forEach { line ->
+                                    val value = line.points.lastOrNull()?.value
+                                        ?: return@forEach
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = line.shortLabel(indicator),
+                                            color = line.color.copy(alpha = 0.75f),
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = value.priced(pricePrecision),
+                                            color = CsColors.TextSecondary,
+                                            style = CsNumericTextStyle.copy(fontSize = 9.sp),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .clickable { onConfigure(indicator) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = "${indicator.label} 参数",
+                                tint = if (selected) {
+                                    indicator.color.copy(alpha = 0.85f)
+                                } else {
+                                    CsColors.TextFaint
+                                },
+                                modifier = Modifier.size(12.dp),
                             )
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-/** 「添加指标 N」折叠开关，只负责展开未启用的那些。 */
-@Composable
-private fun DisabledIndicatorsToggle(
-    count: Int,
-    expanded: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 3.dp, horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Add,
-            contentDescription = null,
-            tint = CsColors.TextMuted,
-            modifier = Modifier.size(11.dp),
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = if (expanded) "收起" else "添加指标",
-            color = CsColors.TextMuted,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        if (!expanded) {
-            Text(
-                text = count.toString(),
-                color = CsColors.TextFaint,
-                fontSize = 9.sp,
-            )
-            Spacer(modifier = Modifier.width(3.dp))
-        }
-        Icon(
-            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-            contentDescription = null,
-            tint = CsColors.TextFaint,
-            modifier = Modifier.size(13.dp),
-        )
-    }
-}
-
-/** 一个指标都没启用时的入口胶囊：点开进入指标选择。 */
-@Composable
-private fun CollapsedIndicatorPill(
-    onExpand: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
-        color = CsColors.Surface.copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, CsColors.Border),
-        shadowElevation = 3.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onExpand)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Tune,
-                contentDescription = null,
-                tint = CsColors.TextMuted,
-                modifier = Modifier.size(11.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "指标",
-                color = CsColors.TextSecondary,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            Icon(
-                imageVector = Icons.Outlined.ExpandMore,
-                contentDescription = "选择指标",
-                tint = CsColors.TextFaint,
-                modifier = Modifier.size(13.dp),
-            )
-        }
-    }
-}
-
-/**
- * 展开后的一行：左边彩色圆点 + 指标名，中间是该指标各条线的实时数值，
- * 右侧齿轮进参数设置。整行点击切换开关。
- */
-@Composable
-private fun IndicatorRow(
-    indicator: ChartIndicator,
-    lines: List<IndicatorLine>,
-    selected: Boolean,
-    pricePrecision: Int,
-    onToggle: () -> Unit,
-    onConfigure: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onToggle)
-            .padding(vertical = 4.dp, horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(5.dp)
-                .clip(CircleShape)
-                .background(if (selected) indicator.color else CsColors.TextFaint),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = indicator.label,
-            color = if (selected) indicator.color else CsColors.TextFaint,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-
-        if (selected && lines.isNotEmpty()) {
-            // 数值横向排开；每条线一个「周期 数值」，周期用弱色区分。
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                lines.forEach { line ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = line.label.removePrefix("BOLL"),
-                            color = line.color.copy(alpha = 0.75f),
-                            fontSize = 9.sp,
-                            maxLines = 1,
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = line.points.lastOrNull()?.value.priced(pricePrecision) ?: "--",
-                            color = CsColors.TextPrimary,
-                            style = CsNumericTextStyle.copy(
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        } else {
-            Text(
-                text = "未启用",
-                color = CsColors.TextFaint,
-                fontSize = 9.sp,
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-        Box(
-            modifier = Modifier
-                .size(20.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onConfigure),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Tune,
-                contentDescription = "${indicator.label} 参数",
-                tint = if (selected) {
-                    indicator.color.copy(alpha = 0.85f)
-                } else {
-                    CsColors.TextFaint
-                },
-                modifier = Modifier.size(11.dp),
-            )
         }
     }
 }
@@ -889,6 +957,22 @@ private fun AiPriceLevels.toChartPriceLines(): List<ChartPriceLine> = buildList 
 
 private fun Double?.priced(precision: Int): String =
     this?.let { BigDecimal.valueOf(it).price(precision.coerceIn(0, 8)) } ?: "--"
+
+/**
+ * 标题栏用的极短线名。
+ *
+ * 指标名已经写在前面了，这里只需要区分是哪一条：
+ * MA5 → "5"、EMA12 → "12"、BOLL上(20,2) → "上"。
+ * 直接用 removePrefix 会把 BOLL 的参数一起带出来，撑爆标题行。
+ */
+private fun IndicatorLine.shortLabel(group: ChartIndicator): String = when (group) {
+    ChartIndicator.BOLL -> when {
+        label.contains("上") -> "上"
+        label.contains("下") -> "下"
+        else -> "中"
+    }
+    else -> label.removePrefix(group.label)
+}
 
 /**
  * 进入页面强制横屏（跟随重力感应，左右都能转），退出时恢复原方向。

@@ -484,7 +484,7 @@ private fun AShareHoldingsSection(
                 border = BorderStroke(1.dp, CsColors.Border),
             ) {
                 Text(
-                    text = "暂无 A 股持仓，买入后会显示在这里",
+                    text = "暂无 A 股持仓",
                     color = CsColors.TextFaint,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
