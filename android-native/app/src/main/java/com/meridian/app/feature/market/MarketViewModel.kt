@@ -37,6 +37,8 @@ enum class MarketCategoryFilter(val label: String) {
 
 data class MarketUiState(
     val loading: Boolean = true,
+    /** 下拉刷新中。和 [loading] 分开：下拉时列表还在，只转顶部的圈。 */
+    val refreshing: Boolean = false,
     val symbols: List<SymbolInfo> = emptyList(),
     val tickers: Map<String, Ticker> = emptyMap(),
     val display: List<MarketRow> = emptyList(),
@@ -94,12 +96,17 @@ class MarketViewModel(
     fun loadSymbols(forceRefresh: Boolean = false) {
         viewModelScope.launch {
             _uiState.update {
-                it.copy(loading = it.symbols.isEmpty(), error = null)
+                it.copy(
+                    loading = it.symbols.isEmpty(),
+                    // 已经有列表时算「下拉刷新」，只转顶部的圈，不清空内容。
+                    refreshing = it.symbols.isNotEmpty(),
+                    error = null,
+                )
             }
             runCatching { marketRepository.symbols(forceRefresh) }
                 .onSuccess { symbols ->
                     symbolsFlow.value = symbols
-                    _uiState.update { it.copy(symbols = symbols, loading = false) }
+                    _uiState.update { it.copy(symbols = symbols, loading = false, refreshing = false) }
                     recompute()
                     refreshTickers(
                         (symbols.take(40).map { it.symbol } + _uiState.value.favorites).distinct(),
@@ -109,6 +116,7 @@ class MarketViewModel(
                     _uiState.update {
                         it.copy(
                             loading = false,
+                            refreshing = false,
                             error = error.message ?: "行情加载失败",
                         )
                     }
@@ -172,6 +180,11 @@ class MarketViewModel(
         favoritesRepository.toggle(symbol)
     }
 
+    /** 手势取消收藏：只删不增，重复触发也不会把币加回来。 */
+    fun removeFavorite(symbol: String) {
+        favoritesRepository.remove(symbol)
+    }
+
     fun consumeNotice() {
         _uiState.update { it.copy(notice = null) }
     }
@@ -230,7 +243,8 @@ class MarketViewModel(
             MarketRow(
                 info = info,
                 ticker = state.tickers[info.symbol],
-                favorite = state.favorites.contains(info.symbol),
+                // 自选表统一存大写，这里同样规范化后再比较，避免大小写不一致导致星标状态错。
+                favorite = state.favorites.contains(info.symbol.uppercase()),
             )
         }
         _uiState.update { it.copy(display = rows) }

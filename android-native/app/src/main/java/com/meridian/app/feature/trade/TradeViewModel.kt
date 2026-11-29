@@ -67,6 +67,8 @@ data class TradeUiState(
     val error: String? = null,
     val notice: String? = null,
     val symbols: List<SymbolInfo> = emptyList(),
+    /** 各币种的标记价，委托列表用它算「距成交」还差多少。 */
+    val marks: Map<String, BigDecimal> = emptyMap(),
     val favorites: List<String> = emptyList(),
     val symbolPickerVisible: Boolean = false,
     val symbolPickerTab: Int = 0,
@@ -125,6 +127,13 @@ class TradeViewModel(
         viewModelScope.launch {
             favoritesRepository.favorites.collect { favorites ->
                 _uiState.update { it.copy(favorites = favorites) }
+            }
+        }
+
+        // 委托列表要显示「距成交」，标记价跟着中枢每秒同步一次
+        viewModelScope.launch {
+            marketDataHub.marks.collect { marks ->
+                _uiState.update { it.copy(marks = marks) }
             }
         }
 

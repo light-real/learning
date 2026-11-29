@@ -56,6 +56,14 @@ internal enum class CacheStep {
 internal fun nextCacheStep(fresh: Boolean, hasCachedPosition: Boolean): CacheStep =
     if (!fresh || hasCachedPosition) CacheStep.Analyze else CacheStep.AnalyzeIfPosition
 
+/**
+ * 研判缓存的键统一大写。
+ *
+ * 合约代码本来是大写，但 A 股代码是小写（`sh600000`），而本地快照表的主键是大写。
+ * 不统一的话，冷启动预热进来的 A 股研判在行情列表里查不到。
+ */
+internal fun cacheKey(symbol: String): String = symbol.uppercase()
+
 data class InsightUiState(
     val symbol: String = "",
     val displayName: String = "",
@@ -126,6 +134,34 @@ class InsightViewModel(
      */
     private var openGeneration = 0
 
+    init {
+        // 冷启动时把本地快照整表灌进 adviceCache：
+        // 行情列表的「偏多 / 偏空」标识只读这个 Map，不预热的话每次重启都会退回「AI 研判」。
+        // 用数据库的实时流而不是一次性读取，后续保存的快照也会自动同步进来。
+        viewModelScope.launch {
+            cacheRepository.observeAll().collect { stored ->
+                if (stored.isEmpty()) return@collect
+                _uiState.update { state ->
+                    val merged = state.adviceCache.toMutableMap()
+                    val positions = state.positionCache.toMutableMap()
+                    stored.forEach { (symbol, snapshot) ->
+                        val existing = merged[symbol]
+                        // 内存里的可能比库里新（刚研判完、还没落盘完），保留较新的那份。
+                        if (existing == null || snapshot.advice.generatedAt > existing.generatedAt) {
+                            merged[symbol] = snapshot.advice
+                            positions[symbol] = snapshot.position
+                        }
+                    }
+                    // 超过 3 天的研判已经没有参考价值，顺手从列表标识里清掉。
+                    val cutoff = System.currentTimeMillis() - ADVICE_MAX_AGE_MS
+                    merged.entries.removeAll { it.value.generatedAt < cutoff }
+                    positions.keys.retainAll(merged.keys)
+                    state.copy(adviceCache = merged, positionCache = positions)
+                }
+            }
+        }
+    }
+
     fun open(
         symbol: String,
         displayName: String,
@@ -138,8 +174,9 @@ class InsightViewModel(
         adviceJob?.cancel()
         adviceJob = null
         val generation = ++openGeneration
-        val cached = _uiState.value.adviceCache[symbol]
-        val cachedPosition = _uiState.value.positionCache[symbol]
+        val key = cacheKey(symbol)
+        val cached = _uiState.value.adviceCache[key]
+        val cachedPosition = _uiState.value.positionCache[key]
         // 内存里的研判只复用 30 分钟；过期时先把旧结果展示出来，同时重新分析。
         val fresh = cached != null && isFresh(cached)
         _uiState.update {
@@ -195,8 +232,8 @@ class InsightViewModel(
                     it.copy(
                         advice = snapshot.advice,
                         position = snapshot.position,
-                        adviceCache = it.adviceCache + (symbol to snapshot.advice),
-                        positionCache = it.positionCache + (symbol to snapshot.position),
+                        adviceCache = it.adviceCache + (key to snapshot.advice),
+                        positionCache = it.positionCache + (key to snapshot.position),
                     )
                 }
                 aiLevelsRepository.publish(symbol, snapshot.advice)
@@ -571,8 +608,8 @@ class InsightViewModel(
                     if (_uiState.value.symbol != symbol) {
                         _uiState.update {
                             it.copy(
-                                adviceCache = it.adviceCache + (symbol to result.advice),
-                                positionCache = it.positionCache + (symbol to result.position),
+                                adviceCache = it.adviceCache + (cacheKey(symbol) to result.advice),
+                                positionCache = it.positionCache + (cacheKey(symbol) to result.position),
                             )
                         }
                         return@onSuccess
@@ -583,8 +620,8 @@ class InsightViewModel(
                             position = result.position,
                             adviceLoading = false,
                             adviceError = null,
-                            adviceCache = it.adviceCache + (symbol to result.advice),
-                            positionCache = it.positionCache + (symbol to result.position),
+                            adviceCache = it.adviceCache + (cacheKey(symbol) to result.advice),
+                            positionCache = it.positionCache + (cacheKey(symbol) to result.position),
                         )
                     }
                 }
@@ -620,6 +657,9 @@ class InsightViewModel(
 
     private companion object {
         const val ADVICE_CACHE_MS = 30L * 60 * 1000
+
+        /** 和 InsightCacheRepository.MAX_AGE_MS 保持一致：超过 3 天的不再显示。 */
+        const val ADVICE_MAX_AGE_MS = 3L * 24 * 3600 * 1000
         /** 服务端等模型最多 60 秒，客户端留 15 秒余量兜底。 */
         const val ADVICE_TIMEOUT_MS = 75_000L
     }

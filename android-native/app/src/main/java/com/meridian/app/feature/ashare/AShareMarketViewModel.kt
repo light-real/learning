@@ -18,6 +18,8 @@ import kotlinx.coroutines.launch
 
 data class AShareMarketUiState(
     val loading: Boolean = true,
+    /** 下拉刷新中。和 [loading] 分开：下拉时列表还在，只转顶部的圈。 */
+    val refreshing: Boolean = false,
     val searching: Boolean = false,
     val stocks: List<AShareStock> = emptyList(),
     val favoriteStocks: List<AShareStock> = emptyList(),
@@ -82,6 +84,11 @@ class AShareMarketViewModel(
         favoritesRepository.toggle(symbol)
     }
 
+    /** 手势取消收藏：只删不增，重复触发也不会把票加回来。 */
+    fun removeFavorite(symbol: String) {
+        favoritesRepository.remove(symbol)
+    }
+
     fun recordSearch(query: String) {
         val clean = query.trim()
         if (clean.isEmpty()) return
@@ -135,13 +142,21 @@ class AShareMarketViewModel(
 
     private fun load(force: Boolean = false) {
         viewModelScope.launch {
-            _uiState.update { it.copy(loading = it.stocks.isEmpty(), error = null) }
+            _uiState.update {
+                it.copy(
+                    loading = it.stocks.isEmpty(),
+                    // 已经有列表时算「下拉刷新」，只转顶部的圈，不清空内容。
+                    refreshing = it.stocks.isNotEmpty(),
+                    error = null,
+                )
+            }
             runCatching { repository.symbols(force) }
                 .onSuccess { stocks ->
                     _uiState.update {
                         it.copy(
                             stocks = stocks,
                             loading = false,
+                            refreshing = false,
                             sessionOpen = AShareCalendar.isTradingSession(),
                             lastUpdated = System.currentTimeMillis(),
                             error = null,
@@ -153,6 +168,7 @@ class AShareMarketViewModel(
                     _uiState.update {
                         it.copy(
                             loading = false,
+                            refreshing = false,
                             sessionOpen = AShareCalendar.isTradingSession(),
                             error = error.message ?: "A 股行情加载失败",
                         )

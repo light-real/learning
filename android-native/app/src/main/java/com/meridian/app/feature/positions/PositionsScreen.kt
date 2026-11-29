@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -43,7 +44,6 @@ import com.meridian.app.core.designsystem.CsLoading
 import com.meridian.app.core.designsystem.CsSegmented
 import com.meridian.app.core.designsystem.CsStatRow
 import com.meridian.app.core.designsystem.CsToast
-import com.meridian.app.core.designsystem.CsTopBar
 import com.meridian.app.core.designsystem.LabelValue
 import com.meridian.app.core.designsystem.SideBadge
 import com.meridian.app.core.domain.money
@@ -95,13 +95,14 @@ fun PositionsScreen(
                 onDismiss = viewModel::consumeNotice,
             )
         },
-        topBar = { CsTopBar(title = "持仓") },
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                .padding(padding)
+                // 没有顶栏了，edge-to-edge 下要自己让开状态栏。
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {

@@ -46,16 +46,21 @@ import com.meridian.app.core.designsystem.CsEmptyState
 import com.meridian.app.core.designsystem.CsSearchField
 import com.meridian.app.core.designsystem.CsColors
 import com.meridian.app.core.designsystem.CsDivider
+import com.meridian.app.core.designsystem.CsNumericTextStyle
 import com.meridian.app.core.designsystem.CsPrimaryButton
 import com.meridian.app.core.designsystem.CsStatRow
 import com.meridian.app.core.designsystem.CsTextField
 import com.meridian.app.core.designsystem.PriceText
 import com.meridian.app.core.designsystem.SymbolCategoryBadge
+import com.meridian.app.core.domain.TradingEngine
+import com.meridian.app.core.domain.formatTime
 import com.meridian.app.core.domain.money
 import com.meridian.app.core.domain.percent
 import com.meridian.app.core.domain.price
 import com.meridian.app.core.domain.quantity
 import com.meridian.app.core.domain.signed
+import com.meridian.app.core.model.LimitOrder
+import com.meridian.app.core.model.MarginMode
 import com.meridian.app.core.model.Side
 import com.meridian.app.core.model.SymbolCategory
 import com.meridian.app.core.model.SymbolInfo
@@ -403,6 +408,222 @@ fun ClosePositionSheet(
                 },
                 enabled = preview.canClose,
                 color = confirmColor,
+            )
+        }
+    }
+}
+
+/**
+ * 委托单详情。
+ *
+ * 列表上只放得下「限价 · 金额」一行，点开这里把挂单的全部信息摊平：
+ * 方向、杠杆、保证金模式、挂单价、标记价和还差多少成交、预估保证金和手续费、
+ * 附带的止盈止损、挂单时间、备注。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LimitOrderDetailSheet(
+    order: LimitOrder,
+    priceScale: Int,
+    quantityScale: Int,
+    markPrice: BigDecimal?,
+    onDismiss: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
+    val sideColor = if (order.side == Side.LONG) CsColors.Up else CsColors.Down
+    val sideLabel = if (order.side == Side.LONG) "做多" else "做空"
+
+    // 成交价换算成数量：本地引擎按「限价 × 数量 = 名义价值」记账。
+    val quantity = if (order.limitPrice.signum() > 0) {
+        order.notional.divide(order.limitPrice, 8, RoundingMode.HALF_UP)
+    } else {
+        BigDecimal.ZERO
+    }
+    // 逐仓冻结的是保证金 + 手续费，全仓只冻结手续费，这里按同一口径反推。
+    val margin = if (order.marginMode == MarginMode.ISOLATED) {
+        order.notional.divide(BigDecimal(order.leverage), 2, RoundingMode.HALF_UP)
+    } else {
+        BigDecimal.ZERO
+    }
+    val fee = order.notional.multiply(TradingEngine.FEE_RATE).setScale(2, RoundingMode.HALF_UP)
+
+    // 距成交：做多要跌到限价，做空要涨到限价。
+    val gap = markPrice?.let { mark ->
+        if (order.limitPrice.signum() <= 0) null else {
+            val diff = mark.subtract(order.limitPrice)
+            val percent = diff.divide(order.limitPrice, 6, RoundingMode.HALF_UP)
+                .multiply(BigDecimal("100"))
+            diff to percent
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = CsColors.SurfaceElevated,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = order.baseAsset,
+                    color = CsColors.TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.width(7.dp))
+                Text(
+                    text = order.symbol,
+                    color = CsColors.TextMuted,
+                    fontSize = 11.sp,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "限价委托",
+                    color = CsColors.Primary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(CsColors.Primary.copy(alpha = 0.12f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 挂单价 + 距离，放在最显眼的位置
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(sideColor.copy(alpha = 0.08f))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "挂单价格", color = CsColors.TextMuted, fontSize = 10.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = order.limitPrice.price(priceScale),
+                        color = sideColor,
+                        style = CsNumericTextStyle.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(text = "标记价格", color = CsColors.TextMuted, fontSize = 10.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = markPrice?.price(priceScale) ?: "--",
+                        color = CsColors.TextPrimary,
+                        style = CsNumericTextStyle.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+            }
+
+            if (gap != null && markPrice != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                val (diff, percent) = gap
+                val reached = order.isTriggered(markPrice)
+                Text(
+                    text = when {
+                        reached -> "已到价，等待成交"
+                        diff.signum() > 0 ->
+                            "还需下跌 ${diff.abs().price(priceScale)}（" +
+                                percent.abs().setScale(2, RoundingMode.HALF_UP).toPlainString() + "%）"
+                        else ->
+                            "还需上涨 ${diff.abs().price(priceScale)}（" +
+                                percent.abs().setScale(2, RoundingMode.HALF_UP).toPlainString() + "%）"
+                    },
+                    color = if (reached) CsColors.Warning else CsColors.TextMuted,
+                    fontSize = 10.sp,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            CsDivider()
+            Spacer(modifier = Modifier.height(10.dp))
+
+            CsStatRow(label = "方向", value = sideLabel, valueColor = sideColor)
+            CsStatRow(label = "杠杆", value = "${order.leverage}x")
+            CsStatRow(label = "保证金模式", value = order.marginMode.label)
+            CsStatRow(label = "委托金额", value = order.notional.money(2) + " USDT")
+            CsStatRow(
+                label = "委托数量",
+                value = quantity.quantity(quantityScale) + " " + order.baseAsset,
+            )
+            CsStatRow(
+                label = "预估保证金",
+                value = if (margin.signum() > 0) margin.money(2) + " USDT" else "全仓不占用",
+            )
+            CsStatRow(label = "预估手续费", value = fee.money(2) + " USDT")
+            CsStatRow(
+                label = "冻结资金",
+                value = order.frozenCash.money(2) + " USDT",
+                valueColor = CsColors.Primary,
+            )
+
+            val hasTrigger = order.takeProfitPrice != null || order.stopLossPrice != null
+            if (hasTrigger) {
+                Spacer(modifier = Modifier.height(10.dp))
+                CsDivider()
+                Spacer(modifier = Modifier.height(10.dp))
+                order.takeProfitPrice?.let {
+                    CsStatRow(
+                        label = "止盈触发价",
+                        value = it.price(priceScale),
+                        valueColor = CsColors.Up,
+                    )
+                }
+                order.stopLossPrice?.let {
+                    CsStatRow(
+                        label = "止损触发价",
+                        value = it.price(priceScale),
+                        valueColor = CsColors.Down,
+                    )
+                }
+            }
+
+            if (!order.note.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                CsDivider()
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(text = "挂单理由", color = CsColors.TextMuted, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = order.note,
+                    color = CsColors.TextSecondary,
+                    fontSize = 12.sp,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            CsDivider()
+            Spacer(modifier = Modifier.height(10.dp))
+            CsStatRow(label = "挂单时间", value = formatTime(order.createdAt, "yyyy-MM-dd HH:mm:ss"))
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            CsPrimaryButton(
+                text = "撤销委托",
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCancel()
+                },
+                color = CsColors.Down,
             )
         }
     }

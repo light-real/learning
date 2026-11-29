@@ -4,6 +4,9 @@ import com.meridian.app.core.data.local.InsightAdviceDao
 import com.meridian.app.core.data.local.InsightAdviceEntity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
@@ -50,6 +53,36 @@ class InsightCacheRepository(
         }
     }
 
+    /**
+     * 全量快照，供行情列表在冷启动时一次性恢复所有标的的研判标识和持仓快照。
+     *
+     * 只按 [MAX_AGE_MS] 过滤，不判断「是否新鲜」——新鲜度只影响要不要重新研判，
+     * 不影响列表上显示偏多 / 偏空。键统一大写，和 [load] 保持一致。
+     */
+    fun observeAll(): Flow<Map<String, Snapshot>> =
+        dao.observeAll()
+            .map { rows ->
+                val cutoff = System.currentTimeMillis() - MAX_AGE_MS
+                rows.asSequence()
+                    .filter { it.savedAt >= cutoff }
+                    .mapNotNull { row -> decode(row)?.let { row.symbol.uppercase() to it } }
+                    .toMap()
+            }
+            .flowOn(io)
+
+    /** 一行数据还原成快照；JSON 坏掉时返回 null，不影响同一张表里的其它行。 */
+    private fun decode(row: InsightAdviceEntity): Snapshot? {
+        val advice = runCatching {
+            json.decodeFromString(TradeAdvice.serializer(), row.advice)
+        }.getOrNull() ?: return null
+        val position = row.position
+            .takeIf { it.isNotBlank() }
+            ?.let { raw ->
+                runCatching { json.decodeFromString(PositionContext.serializer(), raw) }.getOrNull()
+            }
+        return Snapshot(advice = advice, position = position, savedAt = row.savedAt)
+    }
+
     suspend fun load(symbol: String): Snapshot? = withContext(io) {
         val key = symbol.uppercase()
         val entity = runCatching { dao.get(key) }.getOrNull() ?: return@withContext null
@@ -58,15 +91,7 @@ class InsightCacheRepository(
             runCatching { dao.deleteOlderThan(System.currentTimeMillis() - MAX_AGE_MS) }
             return@withContext null
         }
-        val advice = runCatching {
-            json.decodeFromString(TradeAdvice.serializer(), entity.advice)
-        }.getOrNull() ?: return@withContext null
-        val position = entity.position
-            .takeIf { it.isNotBlank() }
-            ?.let { raw ->
-                runCatching { json.decodeFromString(PositionContext.serializer(), raw) }.getOrNull()
-            }
-        Snapshot(advice = advice, position = position, savedAt = entity.savedAt)
+        decode(entity)
     }
 
     suspend fun clear() {

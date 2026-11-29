@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +48,8 @@ import com.meridian.app.core.designsystem.CsLoading
 import com.meridian.app.core.designsystem.CsSegmented
 import com.meridian.app.core.designsystem.CsTopBar
 import com.meridian.app.core.designsystem.LabelValue
+import com.meridian.app.core.domain.calculateAShareAssetStats
+import com.meridian.app.core.domain.calculateAssetStats
 import com.meridian.app.core.domain.formatDate
 import com.meridian.app.core.domain.formatTime
 import com.meridian.app.core.domain.money
@@ -71,6 +74,8 @@ fun HistoryScreen(onBack: (() -> Unit)? = null) {
             HistoryViewModel(
                 accountRepository = container.accountRepository,
                 aShareAccountRepository = container.aShareAccountRepository,
+                aShareMarketRepository = container.aShareMarketRepository,
+                marketDataHub = container.marketDataHub,
             )
         },
     )
@@ -78,13 +83,16 @@ fun HistoryScreen(onBack: (() -> Unit)? = null) {
 
     Scaffold(
         containerColor = CsColors.Background,
-        topBar = { CsTopBar(title = "交易记录", onBack = onBack) },
+        // 底部 tab 进来时不需要顶栏；从交易页进来的二级页面保留返回键。
+        topBar = { if (onBack != null) CsTopBar(onBack = onBack) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                .padding(padding)
+                // 底部 tab 进来时没有顶栏，edge-to-edge 下要自己让开状态栏。
+                .then(if (onBack == null) Modifier.statusBarsPadding() else Modifier),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
@@ -119,6 +127,55 @@ fun HistoryScreen(onBack: (() -> Unit)? = null) {
                             current = state.filter,
                             onSelect = viewModel::setFilter,
                         )
+                    }
+                }
+            }
+
+            // 资产走势放在流水之上，默认收起成一行摘要，不抢记录的注意力。
+            // 从交易页进来的二级页面只看流水，不带这张卡。
+            // 曲线跟随上面的筛选：选「A 股」就只画 A 股（CNY），选「合约」只画合约（USDT）；
+            // 「全部」下两个币种不能相加，默认给合约，并在标题上标明。
+            if (onBack == null) {
+                when (state.marketFilter) {
+                    HistoryMarketFilter.A_SHARE -> {
+                        if (state.aShareEquityPoints.isNotEmpty()) {
+                            item(key = "equity-trend-ashare") {
+                                EquityTrendCard(
+                                    marketLabel = "A 股",
+                                    currency = "CNY",
+                                    points = state.aShareEquityPoints,
+                                    currentEquity = state.aShareEquity,
+                                    statsFor = { points, rangeStart ->
+                                        calculateAShareAssetStats(
+                                            points = points,
+                                            trades = state.aShareTrades,
+                                            currentEquity = state.aShareEquity,
+                                            rangeStart = rangeStart,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        if (state.contractEquityPoints.isNotEmpty()) {
+                            item(key = "equity-trend-contract") {
+                                EquityTrendCard(
+                                    marketLabel = "合约",
+                                    currency = "USDT",
+                                    points = state.contractEquityPoints,
+                                    currentEquity = state.contractEquity,
+                                    statsFor = { points, rangeStart ->
+                                        calculateAssetStats(
+                                            points = points,
+                                            trades = state.contractTrades,
+                                            currentEquity = state.contractEquity,
+                                            rangeStart = rangeStart,
+                                        )
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
@@ -79,29 +82,35 @@ import com.meridian.app.core.model.SymbolCategory
 import java.math.BigDecimal
 import java.math.RoundingMode
 
+/**
+ * 顶栏。[title] 传 null 时不显示标题，只保留返回键和右侧操作，
+ * 供底部 Tab 页使用——标题和底部导航栏的文案重复，没必要占一行。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CsTopBar(
-    title: String,
+    title: String? = null,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     TopAppBar(
         title = {
-            Column {
-                Text(
-                    text = title,
-                    color = CsColors.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 18.sp,
-                )
-                if (subtitle != null) {
+            if (title != null) {
+                Column {
                     Text(
-                        text = subtitle,
-                        color = CsColors.TextMuted,
-                        fontSize = 11.sp,
+                        text = title,
+                        color = CsColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp,
                     )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            color = CsColors.TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
                 }
             }
         },
@@ -149,11 +158,15 @@ fun CsCard(
 /**
  * 统一的模态容器：24dp 圆角、细边框、亮色下轻微投影。
  * 标题用 [CsDialogHeader]，按钮用 [CsDialogButton]。
+ *
+ * [scrollable] 打开后内容区可竖向滚动，并限制最大高度——
+ * 内容较长（比如止盈止损浮层）时，小屏或键盘弹起不会把底部按钮裁掉。
  */
 @Composable
 fun CsDialog(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollable: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -167,10 +180,20 @@ fun CsDialog(
             border = BorderStroke(1.dp, CsColors.Border),
             shadowElevation = if (CsColors.IsDark) 0.dp else 14.dp,
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                content = content,
-            )
+            if (scrollable) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 560.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp),
+                    content = content,
+                )
+            } else {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    content = content,
+                )
+            }
         }
     }
 }
@@ -183,6 +206,8 @@ fun CsDialogHeader(
     iconTint: Color = CsColors.Primary,
     iconBackground: Color = CsColors.Primary.copy(alpha = 0.12f),
     trailing: (@Composable () -> Unit)? = null,
+    /** 需要放徽章 / 多段信息时用这个，优先级高于 [subtitle]。 */
+    subtitleContent: (@Composable () -> Unit)? = null,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
@@ -210,7 +235,10 @@ fun CsDialogHeader(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.2).sp,
             )
-            if (subtitle != null) {
+            if (subtitleContent != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                subtitleContent()
+            } else if (subtitle != null) {
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = subtitle,
@@ -884,6 +912,8 @@ fun FlashPriceText(
     fontSize: TextUnit = 14.sp,
     modifier: Modifier = Modifier,
     flashUp: Boolean = true,
+    /** 闪烁底色的峰值透明度。字号越大块面越大，需要相应调淡。 */
+    flashAlpha: Float = 0.22f,
 ) {
     val flash = remember { Animatable(0f) }
     var previous by remember { mutableStateOf(text) }
@@ -905,7 +935,7 @@ fun FlashPriceText(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(RoundedCornerShape(5.dp))
-            .background(flashColor.copy(alpha = 0.22f * flash.value))
+            .background(flashColor.copy(alpha = flashAlpha * flash.value))
             .padding(horizontal = 3.dp, vertical = 1.dp),
     )
 }

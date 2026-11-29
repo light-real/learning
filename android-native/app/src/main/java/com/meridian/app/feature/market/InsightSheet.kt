@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
@@ -59,6 +61,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -84,36 +90,69 @@ import com.meridian.app.core.designsystem.ChangeBadge
 import com.meridian.app.core.designsystem.CsColors
 import com.meridian.app.core.designsystem.CsDivider
 import com.meridian.app.core.designsystem.CsNumericTextStyle
+import com.meridian.app.core.designsystem.FlashPriceText
+import com.meridian.app.core.domain.formatRelativeTime
 import com.meridian.app.core.domain.formatTime
 import com.meridian.app.core.domain.money
 import com.meridian.app.core.domain.price
 import com.meridian.app.core.domain.signed
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.Locale
 import kotlin.math.abs
 
-/** 行情列表里的研判入口：有结果时显示偏多/偏空/观望，否则显示「AI 研判」。 */
+/**
+ * 行情列表里的研判入口。
+ *
+ * 已研判：只有偏多 / 偏空 / 观望的文字，状态色浅底，和右侧涨跌幅胶囊保持同一套视觉语言。
+ * 未研判：「AI 研判」加一颗星芒，用主色浅底暗示可以点。
+ */
 @Composable
 fun AdviceChip(
     advice: TradeAdvice?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val color = advice?.stance?.color ?: CsColors.Primary
-    Text(
-        text = advice?.stance?.label ?: "AI 研判",
-        color = color,
-        fontSize = 9.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.2.sp,
-        maxLines = 1,
+    val stance = advice?.stance
+    val color = stance?.color ?: CsColors.Primary
+    // 已研判用状态色的柔和底，未研判用主色斜向渐变，弱一点但能看出是「可点入口」。
+    val background = if (stance == null) {
+        Brush.linearGradient(
+            listOf(color.copy(alpha = 0.18f), color.copy(alpha = 0.07f)),
+        )
+    } else {
+        Brush.linearGradient(
+            listOf(color.copy(alpha = 0.20f), color.copy(alpha = 0.11f)),
+        )
+    }
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(color.copy(alpha = 0.10f))
-            .border(1.dp, color.copy(alpha = 0.22f), RoundedCornerShape(50))
+            .clip(RoundedCornerShape(7.dp))
+            .background(background)
+            .border(1.dp, color.copy(alpha = 0.30f), RoundedCornerShape(7.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 星芒只在未研判时出现，作为「点这里做研判」的提示。
+        if (stance == null) {
+            Icon(
+                imageVector = Icons.Outlined.AutoAwesome,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(11.dp),
+            )
+            Spacer(modifier = Modifier.width(3.dp))
+        }
+        Text(
+            text = stance?.label ?: "AI 研判",
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.1.sp,
+            maxLines = 1,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -125,9 +164,15 @@ fun InsightSheet(
     onRetryNews: () -> Unit,
     onApplyPlan: () -> Unit,
     onDismissNotice: () -> Unit,
+    /** 实时标记价。传 null 时退回打开浮层那一刻的快照价。 */
+    livePrice: BigDecimal? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    // 研判里的入场 / 止损 / 止盈都是「相对当前价」才有意义的价位，
+    // 所以浮层内一律用实时价比较，而不是打开时的快照价。
+    val currentPrice = livePrice
+        ?: state.priceText.toBigDecimalOrNull()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -141,7 +186,24 @@ fun InsightSheet(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 28.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // 头部用方向色的极淡渐变铺底，和下方 AdviceCard 的分级背景拉开层次；
+            // 颜色取自研判结论，扫一眼就知道这份研判是偏多还是偏空。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                state.advice?.stance?.color?.copy(alpha = 0.10f)
+                                    ?: CsColors.Primary.copy(alpha = 0.06f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = state.displayName.ifBlank { state.symbol },
@@ -167,14 +229,25 @@ fun InsightSheet(
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = state.priceText.ifBlank { "--" },
-                        color = CsColors.TextPrimary,
-                        style = CsNumericTextStyle.copy(
+                    // 价格跟着行情跳动：研判要拿它和方案价位对比，
+                    // 显示一个冻结的旧价格会让人误判方案还成不成立。
+                    if (livePrice != null) {
+                        FlashPriceText(
+                            text = livePrice.price(state.pricePrecision),
                             fontSize = 19.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
+                            flashUp = state.changePercent.signum() >= 0,
+                            flashAlpha = 0.12f,
+                        )
+                    } else {
+                        Text(
+                            text = state.priceText.ifBlank { "--" },
+                            color = CsColors.TextPrimary,
+                            style = CsNumericTextStyle.copy(
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     ChangeBadge(percent = state.changePercent)
                 }
@@ -183,6 +256,7 @@ fun InsightSheet(
             Spacer(modifier = Modifier.height(18.dp))
             AdviceCard(
                 state = state,
+                currentPrice = currentPrice,
                 onRefresh = onRefreshAdvice,
                 onRetry = onRefreshAdvice,
                 onApplyPlan = onApplyPlan,
@@ -219,6 +293,7 @@ private fun KindBadge(kind: InsightKind) {
 @Composable
 private fun AdviceCard(
     state: InsightUiState,
+    currentPrice: BigDecimal?,
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
     onApplyPlan: () -> Unit,
@@ -262,7 +337,7 @@ private fun AdviceCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = basisSubtitle(state.advice?.basis),
+                        text = basisSubtitle(state.advice?.basis, state.kind),
                         color = CsColors.TextFaint,
                         fontSize = 9.sp,
                     )
@@ -348,6 +423,7 @@ private fun AdviceCard(
                 state.advice != null -> AdviceBody(
                     advice = state.advice,
                     pricePrecision = state.pricePrecision,
+                    currentPrice = currentPrice,
                     position = state.position,
                     canApplyPlan = state.canApplyPlan,
                     planApplied = state.planApplied,
@@ -362,9 +438,18 @@ private fun AdviceCard(
     }
 }
 
-private fun basisSubtitle(basis: String?): String = when (basis) {
-    "4h+1d" -> "4h · 日线 · 资金费率 · 资讯"
-    "news" -> "仅依据公开资讯"
+/**
+ * 研判依据的说明。
+ *
+ * 这个文案直接影响用户对结论可信度的判断，所以要把「用了哪些数据」讲清楚：
+ * 只有资讯支撑的研判，可靠性明显低于带技术面和衍生品数据的研判。
+ * 之前 A 股也显示「中短线 · 4h / 日线」，但 A 股其实没有 K 线数据源，属于误导。
+ */
+private fun basisSubtitle(basis: String?, kind: InsightKind): String = when {
+    basis == "4h+1d" -> "4h · 日线 · 资金费率 · 持仓 · 资讯"
+    basis == "news" && kind == InsightKind.ASHARE -> "仅依据公开资讯（无 K 线数据）"
+    basis == "news" -> "仅依据公开资讯"
+    kind == InsightKind.ASHARE -> "仅依据公开资讯（无 K 线数据）"
     else -> "中短线 · 4h / 日线"
 }
 
@@ -372,6 +457,7 @@ private fun basisSubtitle(basis: String?): String = when (basis) {
 private fun AdviceBody(
     advice: TradeAdvice,
     pricePrecision: Int,
+    currentPrice: BigDecimal?,
     position: PositionContext?,
     canApplyPlan: Boolean,
     planApplied: Boolean,
@@ -383,29 +469,34 @@ private fun AdviceBody(
 ) {
     val color = advice.stance.color
 
-    VerdictPanel(advice, color)
+    VerdictPanel(advice, color, currentPrice)
 
     if (advice.summary.isNotBlank()) {
         Spacer(modifier = Modifier.height(16.dp))
+        // 结论摘要：整段包一层淡底，和下面的「操作方案」「关键位」区分开，
+        // 这是整张卡里最该被先读到的一段话。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min),
+                .height(IntrinsicSize.Min)
+                .clip(RoundedCornerShape(10.dp))
+                .background(color.copy(alpha = 0.045f))
+                .padding(vertical = 10.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Box(
                 modifier = Modifier
                     .width(2.dp)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(1.dp))
-                    .background(color.copy(alpha = 0.32f)),
+                    .background(color.copy(alpha = 0.45f)),
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(11.dp))
             Text(
                 text = advice.summary,
                 color = CsColors.TextPrimary,
                 fontSize = 13.sp,
                 lineHeight = 22.sp,
+                modifier = Modifier.padding(end = 11.dp),
             )
         }
     }
@@ -420,6 +511,7 @@ private fun AdviceBody(
         PlanBlock(
             plan = plan,
             precision = pricePrecision,
+            currentPrice = currentPrice,
             canApply = canApplyPlan,
             applied = planApplied,
             applyLoading = applyLoading,
@@ -436,26 +528,12 @@ private fun AdviceBody(
         Spacer(modifier = Modifier.height(20.dp))
         SectionHeader("关键位", Icons.AutoMirrored.Outlined.ShowChart, CsColors.Primary)
         Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (support.isNotEmpty()) {
-                LevelCell(
-                    label = "支撑",
-                    levels = support,
-                    precision = pricePrecision,
-                    accent = CsColors.Primary,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (resistance.isNotEmpty()) {
-                LevelCell(
-                    label = "阻力",
-                    levels = resistance,
-                    precision = pricePrecision,
-                    accent = CsColors.Warning,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+        KeyLevelPanel(
+            support = support,
+            resistance = resistance,
+            precision = pricePrecision,
+            currentPrice = currentPrice,
+        )
     }
 
     if (advice.invalidation.isNotBlank()) {
@@ -638,6 +716,7 @@ private fun PositionBlock(position: PositionContext, precision: Int) {
 private fun PlanBlock(
     plan: TradePlan,
     precision: Int,
+    currentPrice: BigDecimal?,
     canApply: Boolean,
     applied: Boolean,
     applyLoading: Boolean,
@@ -764,9 +843,14 @@ private fun PlanBlock(
                 )
                 Spacer(modifier = Modifier.height(11.dp))
                 if (showEntry) {
+                    // 距现价而不是距入场：入场价是模型给的建议位，
+                    // 用户真正要判断的是「现在这个价还值不值得进」。
                     PlanRow(
                         label = if (isLimitPlan) "入场" else "入场（市价）",
                         value = plan.entryPrice?.let { planPriceText(it, priceScale) } ?: "市价",
+                        sub = plan.entryPrice?.let { entry ->
+                            currentPrice?.let { distanceLabel(it, entry) }
+                        },
                         accent = CsColors.TextPrimary,
                     )
                 }
@@ -774,7 +858,7 @@ private fun PlanBlock(
                     PlanRow(
                         label = "止损",
                         value = planPriceText(stopLoss, priceScale),
-                        sub = plan.entryPrice?.let { distanceToEntry(it, stopLoss).trim('（', '）') },
+                        sub = currentPrice?.let { distanceLabel(it, stopLoss) },
                         accent = CsColors.Red,
                     )
                 }
@@ -784,8 +868,8 @@ private fun PlanBlock(
                         value = plan.takeProfits.joinToString("  /  ") { takeProfit ->
                             planPriceText(takeProfit, priceScale)
                         },
-                        sub = plan.entryPrice?.let { entry ->
-                            plan.takeProfits.joinToString(" / ") { distanceToEntry(entry, it).trim('（', '）') }
+                        sub = currentPrice?.let { now ->
+                            plan.takeProfits.joinToString(" / ") { distanceLabel(now, it) }
                         },
                         accent = CsColors.Green,
                     )
@@ -844,9 +928,13 @@ private fun ApplyPlanButton(
     val enabled = !loading && !applied && plan.notional != null
     val shape = RoundedCornerShape(12.dp)
     // 已应用时换成中性底，避免看起来还能点。
+    // 渐变末端用降亮度的实色而不是 alpha：alpha 会透出卡片底色，
+    // 浅色主题下按钮下半截会发灰，和上半截不像同一个颜色。
     val brush = when {
         applied -> SolidColor(CsColors.Surface)
-        enabled -> Brush.verticalGradient(listOf(color, color.copy(alpha = 0.82f)))
+        enabled -> Brush.verticalGradient(
+            listOf(color, Color(color.red * 0.84f, color.green * 0.84f, color.blue * 0.84f)),
+        )
         else -> SolidColor(color.copy(alpha = 0.28f))
     }
     val size = plan.notional?.let { BigDecimal.valueOf(it).money(0) }
@@ -975,6 +1063,12 @@ private fun ApplyNotice(text: String, isError: Boolean, onDismiss: () -> Unit) {
     }
 }
 
+/**
+ * 方案里的一行价位：左边标签，右边价格 + 距现价。
+ *
+ * 价格用较大的数字字体、距现价用弱色小字——两者是主次关系，
+ * 原来都用相近字号时读起来像一串并列的数字。
+ */
 @Composable
 private fun PlanRow(
     label: String,
@@ -985,7 +1079,7 @@ private fun PlanRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = CsColors.TextMuted, fontSize = 10.sp)
@@ -993,17 +1087,28 @@ private fun PlanRow(
         Text(
             text = value,
             color = accent,
-            style = CsNumericTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+            style = CsNumericTextStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
         )
         if (!sub.isNullOrBlank()) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(7.dp))
             Text(sub, color = CsColors.TextFaint, fontSize = 9.sp)
         }
     }
 }
 
 @Composable
-private fun VerdictPanel(advice: TradeAdvice, color: Color) {
+private fun VerdictPanel(
+    advice: TradeAdvice,
+    color: Color,
+    currentPrice: BigDecimal?,
+) {
+    // 置信度按「低 / 中 / 高」分档给文字，纯数字很难判断 62% 算高还是算低。
+    val confidenceLabel = when {
+        advice.confidence >= 70 -> "较高"
+        advice.confidence >= 45 -> "中等"
+        else -> "较低"
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -1053,6 +1158,9 @@ private fun VerdictPanel(advice: TradeAdvice, color: Color) {
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
+            // 只有资讯支撑的研判（A 股），置信度天然不如带技术面的高，
+            // 这里如实标注，避免用户把「资讯层面的把握」当成「行情层面的把握」。
+            val newsOnly = advice.basis == "news"
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("置信度", color = CsColors.TextMuted, fontSize = 9.sp)
                 Spacer(modifier = Modifier.width(5.dp))
@@ -1061,6 +1169,20 @@ private fun VerdictPanel(advice: TradeAdvice, color: Color) {
                     color = color,
                     style = CsNumericTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                 )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(text = confidenceLabel, color = CsColors.TextFaint, fontSize = 9.sp)
+                if (newsOnly) {
+                    Spacer(modifier = Modifier.width(7.dp))
+                    Text(
+                        text = "仅资讯",
+                        color = CsColors.TextFaint,
+                        fontSize = 8.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(CsColors.SurfaceVariant)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(6.dp))
             Box(
@@ -1075,15 +1197,103 @@ private fun VerdictPanel(advice: TradeAdvice, color: Color) {
                         .fillMaxWidth((advice.confidence / 100f).coerceIn(0f, 1f))
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp))
+                        // 仅资讯的置信度条用斜纹感的低饱和渐变，视觉上比技术面研判弱一档。
                         .background(
-                            Brush.horizontalGradient(
-                                listOf(color.copy(alpha = 0.65f), color),
-                            ),
+                            if (newsOnly) {
+                                Brush.horizontalGradient(
+                                    listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.55f)),
+                                )
+                            } else {
+                                Brush.horizontalGradient(
+                                    listOf(color.copy(alpha = 0.65f), color),
+                                )
+                            },
                         ),
                 )
             }
+
+            // 方案价位是否已经失效，是这份研判最要紧的时效信息。
+            // 现价一旦越过止损，或已经打到第一个止盈，方案就不再成立，
+            // 这里直接标出来，免得用户照着过时的价位下单。
+            val plan = advice.plan
+            val staleness = plan?.let { describePlanStaleness(it, currentPrice) }
+            if (staleness != null) {
+                Spacer(modifier = Modifier.height(11.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CsColors.WarningSoft)
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = CsColors.Warning,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = staleness,
+                        color = CsColors.Warning,
+                        fontSize = 10.sp,
+                        lineHeight = 15.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
     }
+}
+
+/**
+ * 判断方案是否已经被行情越过。
+ *
+ * 返回 null 表示方案仍然有效（或没有可比较的价位）。
+ * 只在「开多 / 开空」这类有明确入场方向的方案上判断——
+ * 持有、减仓这类动作本来就跟随持仓，不需要比价。
+ */
+private fun describePlanStaleness(plan: TradePlan, currentPrice: BigDecimal?): String? {
+    if (currentPrice == null || currentPrice.signum() <= 0) return null
+    val action = plan.action.uppercase()
+    // ADD 不带方向：加多还是加空取决于已有持仓，plan 里没有这个信息。
+    // 把它当开多判断会在空头加仓时给出完全相反的失效提示，所以直接跳过。
+    val isLong = when (action) {
+        "OPEN_LONG" -> true
+        "OPEN_SHORT" -> false
+        else -> return null
+    }
+    val price = currentPrice.toDouble()
+
+    // 止损被打穿：方案的前提已经不存在。
+    plan.stopLoss?.let { stop ->
+        val breached = if (isLong) price <= stop else price >= stop
+        if (breached) {
+            return "现价已越过止损位，方案已失效，建议重新分析"
+        }
+    }
+
+    // 第一个止盈已经到达：目标价已经走完，继续持有的风险收益比变差。
+    plan.takeProfits.firstOrNull()?.let { firstTarget ->
+        val reached = if (isLong) price >= firstTarget else price <= firstTarget
+        if (reached) {
+            return "现价已到第一止盈位，可按计划分批止盈"
+        }
+    }
+
+    // 入场价被反向越过较多：挂单大概率已经成交，或已经错过。
+    plan.entryPrice?.let { entry ->
+        if (entry <= 0.0) return@let
+        val drift = (price - entry) / entry * 100.0
+        val adverse = if (isLong) drift < -1.5 else drift > 1.5
+        if (adverse) {
+            // 用 Locale.ROOT：默认 Locale 在部分地区会把小数点写成逗号。
+            val pct = String.format(Locale.ROOT, "%.1f", abs(drift))
+            return "现价已偏离入场价 $pct%，原入场时机已过"
+        }
+    }
+    return null
 }
 
 /** 区块标题：小图标 + 标题，右侧可选附加信息。 */
@@ -1244,41 +1454,116 @@ private fun AdviceSkeleton() {
     }
 }
 
+/**
+ * 关键位面板。
+ *
+ * 原来只是「支撑 / 阻力」两张并列的小卡片，几个孤立的数字看不出和现价的关系。
+ * 这里改成上下两栏：阻力在上、支撑在下，中间横一条现价，
+ * 每个价位后面标出离现价还有多少——这才是判断「现在进场是不是贴着阻力」的依据。
+ */
 @Composable
-private fun LevelCell(
-    label: String,
-    levels: List<Double>,
+private fun KeyLevelPanel(
+    support: List<Double>,
+    resistance: List<Double>,
     precision: Int,
-    modifier: Modifier = Modifier,
-    accent: Color = CsColors.TextMuted,
+    currentPrice: BigDecimal?,
 ) {
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
         color = CsColors.SurfaceVariant,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(accent),
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(label, color = accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(modifier = Modifier.height(5.dp))
-            levels.forEachIndexed { index, level ->
-                if (index > 0) Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = BigDecimal.valueOf(level).price(precision.coerceIn(0, 8)),
-                    color = CsColors.TextPrimary,
-                    style = CsNumericTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            // 阻力在上，离现价从近到远
+            resistance.sorted().forEach { level ->
+                KeyLevelRow(
+                    label = "阻力",
+                    level = level,
+                    precision = precision,
+                    currentPrice = currentPrice,
+                    accent = CsColors.Warning,
                 )
             }
+
+            if (resistance.isNotEmpty() || support.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(1.dp)
+                            .background(CsColors.Border),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "现价 " + (currentPrice?.price(precision.coerceIn(0, 8)) ?: "--"),
+                        color = CsColors.TextMuted,
+                        fontSize = 9.sp,
+                        style = CsNumericTextStyle,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(1.dp)
+                            .background(CsColors.Border),
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            // 支撑在下，离现价从近到远
+            support.sortedDescending().forEach { level ->
+                KeyLevelRow(
+                    label = "支撑",
+                    level = level,
+                    precision = precision,
+                    currentPrice = currentPrice,
+                    accent = CsColors.Primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyLevelRow(
+    label: String,
+    level: Double,
+    precision: Int,
+    currentPrice: BigDecimal?,
+    accent: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(accent),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(text = label, color = accent, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = BigDecimal.valueOf(level).price(precision.coerceIn(0, 8)),
+            color = CsColors.TextPrimary,
+            style = CsNumericTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        if (currentPrice != null) {
+            Text(
+                text = distanceLabel(currentPrice, level),
+                color = CsColors.TextFaint,
+                fontSize = 9.sp,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -1286,12 +1571,19 @@ private fun LevelCell(
 private fun planPriceText(value: Double, precision: Int): String =
     BigDecimal.valueOf(value).price(precision.coerceIn(0, 8))
 
-private fun distanceToEntry(entry: Double, target: Double): String {
-    if (entry <= 0.0) return ""
-    val percent = BigDecimal.valueOf(abs(target - entry) / entry * 100)
+/**
+ * 「距现价 ±x.xx%」。
+ *
+ * 带正负号：止盈在上方是正的、止损在下方是负的，方向一眼可辨；
+ * 比原来不带符号的「距入场 2.31%」信息量大，也不会和入场价混在一起。
+ */
+private fun distanceLabel(current: BigDecimal, target: Double): String {
+    val now = current.toDouble()
+    if (now <= 0.0) return ""
+    val percent = BigDecimal.valueOf((target - now) / now * 100.0)
         .setScale(2, RoundingMode.HALF_UP)
-        .toPlainString()
-    return "（距入场 $percent%）"
+    val signed = if (percent.signum() >= 0) "+${percent.toPlainString()}" else percent.toPlainString()
+    return "距现价 $signed%"
 }
 
 private fun formatPercent(value: Double): String =
@@ -1326,12 +1618,40 @@ private fun BulletLine(text: String, color: Color) {
     }
 }
 
+/** 资讯默认展示的条数。再多就折叠，避免浮层被十几条新闻撑到很长。 */
+private const val NEWS_COLLAPSED_COUNT = 3
+
+/**
+ * 相关资讯。
+ *
+ * 服务端本来就返回了每条新闻的摘要，但之前界面只显示标题——
+ * 光看标题很难判断这条跟标的到底什么关系，得点进原文才知道。
+ * 这里把摘要补上，并把时间换成相对格式（「3 小时前」比「11-29 08:30」直观）。
+ *
+ * 排序上「重要」条目排前面：它们通常正是影响研判结论的那几条，
+ * 埋在十几条普通新闻里会让人错过。
+ *
+ * 默认只显示前 3 条，其余折叠。研判结论才是这个浮层的主体，
+ * 资讯是佐证；十几条新闻一次性铺开会把结论和下单按钮挤到很远的地方。
+ */
 @Composable
 private fun NewsSection(
     state: InsightUiState,
     onRetry: () -> Unit,
     onOpen: (InsightNewsItem) -> Unit,
 ) {
+    // 重要新闻置顶，其余保持服务端的时间倒序。
+    val ordered = remember(state.news) {
+        state.news.sortedByDescending { it.important }
+    }
+    val importantCount = remember(state.news) { state.news.count { it.important } }
+
+    // 按标的记住展开状态：切到另一个币再切回来，折叠状态重置成默认收起，
+    // 避免上一个标的展开过、下一个也莫名其妙全展开。
+    var expanded by rememberSaveable(state.symbol) { mutableStateOf(false) }
+    val visible = if (expanded) ordered else ordered.take(NEWS_COLLAPSED_COUNT)
+    val hiddenCount = (ordered.size - visible.size).coerceAtLeast(0)
+
     Column {
         SectionHeader(
             title = "相关资讯",
@@ -1339,96 +1659,249 @@ private fun NewsSection(
             color = CsColors.TextMuted,
             trailing = {
                 if (state.news.isNotEmpty()) {
-                    Text(
-                        text = "${state.news.size} 条",
-                        color = CsColors.TextFaint,
-                        fontSize = 9.sp,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (importantCount > 0) {
+                            Text(
+                                text = "重要 $importantCount",
+                                color = CsColors.Warning,
+                                fontSize = 9.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(CsColors.WarningSoft)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = "共 ${state.news.size} 条",
+                            color = CsColors.TextFaint,
+                            fontSize = 9.sp,
+                        )
+                    }
                 }
             },
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         when {
-            state.newsLoading && state.news.isEmpty() -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        color = CsColors.Primary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("正在拉取最新资讯…", color = CsColors.TextMuted, fontSize = 11.sp)
-                }
-            }
+            state.newsLoading && state.news.isEmpty() -> NewsSkeleton()
 
             state.newsError != null && state.news.isEmpty() -> {
-                Text(state.newsError, color = CsColors.Warning, fontSize = 11.sp)
-                TextButton(onClick = onRetry) {
-                    Text("重试", color = CsColors.Primary, fontSize = 12.sp)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = CsColors.WarningSoft,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            tint = CsColors.Warning,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = state.newsError,
+                            color = CsColors.TextSecondary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRetry) {
+                            Text("重试", color = CsColors.Primary, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 
             state.news.isEmpty() -> {
-                Text("暂无相关资讯", color = CsColors.TextFaint, fontSize = 11.sp)
+                Text(
+                    text = "暂无相关资讯",
+                    color = CsColors.TextFaint,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
             }
 
             else -> {
-                state.news.forEachIndexed { index, item ->
-                    if (index > 0) CsDivider()
-                    NewsRow(item = item, onOpen = { onOpen(item) })
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    visible.forEach { item ->
+                        NewsRow(item = item, onOpen = { onOpen(item) })
+                    }
+                }
+                // 只有真的超过折叠阈值时才出现这个开关。
+                // 展开状态下新闻刷新变少（比如只剩 2 条）时不该再显示「收起」，
+                // 否则点一下没有任何可见变化。
+                if (ordered.size > NEWS_COLLAPSED_COUNT) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    NewsExpandToggle(
+                        hiddenCount = hiddenCount,
+                        expanded = expanded,
+                        onClick = { expanded = !expanded },
+                    )
                 }
             }
         }
     }
 }
 
+/** 「展开剩余 N 条」/「收起」按钮，弱化成一行文字，不和资讯卡片抢视觉重量。 */
 @Composable
-private fun NewsRow(item: InsightNewsItem, onOpen: () -> Unit) {
-    Column(
+private fun NewsExpandToggle(
+    hiddenCount: Int,
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
             .padding(vertical = 9.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.Top) {
-            Text(
-                text = item.title,
-                modifier = Modifier.weight(1f),
-                color = CsColors.TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                lineHeight = 18.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Text(
+            text = if (expanded) "收起" else "展开剩余 $hiddenCount 条",
+            color = CsColors.Primary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+            imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+            contentDescription = null,
+            tint = CsColors.Primary,
+            modifier = Modifier.size(14.dp),
+        )
+    }
+}
+
+/**
+ * 一条资讯。
+ *
+ * 整条做成独立卡片而不是用分隔线切开：卡片之间的间隙本身就是分组信号，
+ * 长列表里比一条条细线更容易扫读。重要条目左侧加一道警示色条。
+ */
+@Composable
+private fun NewsRow(item: InsightNewsItem, onOpen: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(12.dp),
+        color = if (item.important) CsColors.WarningSoft else CsColors.SurfaceVariant,
+    ) {
+        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
             if (item.important) {
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "重要",
-                    color = CsColors.Warning,
-                    fontSize = 8.sp,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(CsColors.WarningSoft)
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                        .width(2.5.dp)
+                        .fillMaxHeight()
+                        .background(CsColors.Warning),
                 )
             }
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = item.title,
+                    color = CsColors.TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (item.important) FontWeight.SemiBold else FontWeight.Medium,
+                    lineHeight = 19.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // 摘要：服务端已经返回，之前一直没用上。
+                if (item.summary.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = item.summary,
+                        color = CsColors.TextMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 17.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = item.source,
+                        color = CsColors.TextFaint,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(2.dp)
+                            .clip(CircleShape)
+                            .background(CsColors.TextFaint.copy(alpha = 0.6f)),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = formatRelativeTime(item.publishedAt),
+                        color = CsColors.TextFaint,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = CsColors.TextFaint,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = item.source + " · " + formatTime(item.publishedAt, "MM-dd HH:mm"),
-                color = CsColors.TextFaint,
-                fontSize = 9.sp,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = CsColors.TextFaint,
-                modifier = Modifier.size(12.dp),
-            )
+    }
+}
+
+/** 资讯加载中的骨架，比一行「正在拉取…」更能暗示这里将要出现的结构。 */
+@Composable
+private fun NewsSkeleton() {
+    val transition = rememberInfiniteTransition(label = "news-skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.58f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "news-skeleton-alpha",
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(2) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CsColors.SurfaceVariant.copy(alpha = alpha))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(CsColors.TextFaint.copy(alpha = 0.18f)),
+                )
+                Spacer(modifier = Modifier.height(7.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.7f)
+                        .height(9.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(CsColors.TextFaint.copy(alpha = 0.14f)),
+                )
+            }
         }
     }
 }

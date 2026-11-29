@@ -23,5 +23,14 @@ class AShareFavoritesRepository(
         _favorites.value = updated
     }
 
+    /** 只删除、不添加。手势取消收藏用这个：重复触发也不会把票加回去。 */
+    fun remove(symbol: String) {
+        val current = _favorites.value
+        if (!current.contains(symbol)) return
+        val updated = current - symbol
+        settingsStore.setAShareFavorites(updated)
+        _favorites.value = updated
+    }
+
     fun isFavorite(symbol: String): Boolean = _favorites.value.contains(symbol)
 }

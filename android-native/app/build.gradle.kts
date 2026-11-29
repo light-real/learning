@@ -30,8 +30,8 @@ android {
         applicationId = "com.meridian.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.0.13"
+        versionCode = 25
+        versionName = "1.0.24"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -64,7 +64,10 @@ android {
             isMinifyEnabled = false
         }
         /**
-         * 鍜?debug 鍚屽寘鍚嶃€佸悓绛惧悕锛堝彲鐩存帴瑕嗙洊瀹夎銆佷繚鐣欐暟鎹級锛?         * 浣嗕笉甯?debuggable 鏍囪锛孉RT 浼氳蛋 AOT 缂栬瘧锛孋ompose 甯ц€楁椂鑳介檷涓€澶ф埅銆?         * 鏃ュ父浣跨敤瑁呰繖涓寘锛岄渶瑕佽皟璇曟椂鍐嶈 debug銆?         */
+         * 和 debug 同包名、同签名，可以直接覆盖安装、保留数据；
+         * 但不带 debuggable 标记，ART 会走 AOT 编译，Compose 首屏耗时能降一大截。
+         * 日常使用装这个包，需要调试时再装 debug。
+         */
         create("perf") {
             initWith(getByName("debug"))
             isDebuggable = false

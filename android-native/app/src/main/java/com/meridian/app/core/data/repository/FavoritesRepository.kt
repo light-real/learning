@@ -22,9 +22,23 @@ class FavoritesRepository(
     val favorites: StateFlow<List<String>> = _favorites.asStateFlow()
 
     fun toggle(symbol: String) {
+        val key = symbol.uppercase()
         val current = _favorites.value
-        val next = if (current.contains(symbol)) current - symbol else current + symbol
+        val next = if (current.contains(key)) current - key else current + key
         set(next)
+    }
+
+    /**
+     * 只删除、不添加。手势取消收藏用这个：重复触发也不会把币加回去。
+     *
+     * 先 uppercase 再比较：[set] 落盘时统一转大写，若这里拿原始大小写去 contains，
+     * 传入小写代码时会匹配不上，删了个寂寞。
+     */
+    fun remove(symbol: String) {
+        val key = symbol.uppercase()
+        val current = _favorites.value
+        if (!current.contains(key)) return
+        set(current - key)
     }
 
     fun set(symbols: List<String>) {

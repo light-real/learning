@@ -4,7 +4,8 @@ import com.meridian.app.core.data.local.InsightAdviceDao
 import com.meridian.app.core.data.local.InsightAdviceEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -17,22 +18,35 @@ class InsightCacheRepositoryTest {
 
     private class FakeDao : InsightAdviceDao {
         val rows = mutableMapOf<String, InsightAdviceEntity>()
+        private val rowsFlow = MutableStateFlow<List<InsightAdviceEntity>>(emptyList())
+
+        private fun publish() {
+            rowsFlow.value = rows.values.toList()
+        }
+
+        /** 直接改库里的行（模拟外部改动），并让 observeAll 收到新快照。 */
+        fun seed(entity: InsightAdviceEntity) {
+            rows[entity.symbol] = entity
+            publish()
+        }
 
         override suspend fun get(symbol: String): InsightAdviceEntity? = rows[symbol]
 
-        override fun observeAll(): Flow<List<InsightAdviceEntity>> =
-            flowOf(rows.values.toList())
+        override fun observeAll(): Flow<List<InsightAdviceEntity>> = rowsFlow
 
         override suspend fun upsert(entity: InsightAdviceEntity) {
             rows[entity.symbol] = entity
+            publish()
         }
 
         override suspend fun deleteOlderThan(before: Long) {
             rows.entries.removeAll { it.value.savedAt < before }
+            publish()
         }
 
         override suspend fun clear() {
             rows.clear()
+            publish()
         }
     }
 
@@ -145,5 +159,55 @@ class InsightCacheRepositoryTest {
 
         assertNull(repository.load("BTCUSDT"))
         assertTrue(dao.rows.isEmpty())
+    }
+
+    @Test
+    fun observeAllRestoresEverySymbol() = runBlocking {
+        repository.save("BTCUSDT", advice(), position)
+        repository.save("ETHUSDT", advice().copy(confidence = 55), position = null)
+        repository.save("sh600000", advice().copy(confidence = 33), position = null)
+
+        val all = repository.observeAll().first()
+
+        // 键统一大写：行情列表和 A 股列表都按大写查。
+        assertEquals(setOf("BTCUSDT", "ETHUSDT", "SH600000"), all.keys)
+        assertEquals(72, all.getValue("BTCUSDT").advice.confidence)
+        assertEquals(55, all.getValue("ETHUSDT").advice.confidence)
+        assertEquals(33, all.getValue("SH600000").advice.confidence)
+        // 持仓快照一起恢复，浮层里的「当前持仓」不用等重新研判。
+        assertEquals("LONG", all.getValue("BTCUSDT").position?.side)
+        assertNull(all.getValue("ETHUSDT").position)
+    }
+
+    @Test
+    fun observeAllDropsExpiredRows() = runBlocking {
+        repository.save("BTCUSDT", advice(), position)
+        repository.save("ETHUSDT", advice(), position)
+        val stale = dao.rows.getValue("ETHUSDT")
+        dao.seed(
+            stale.copy(savedAt = System.currentTimeMillis() - 4L * 24 * 3600 * 1000),
+        )
+
+        val all = repository.observeAll().first()
+
+        assertEquals(setOf("BTCUSDT"), all.keys)
+    }
+
+    @Test
+    fun observeAllSkipsCorruptedRows() = runBlocking {
+        repository.save("BTCUSDT", advice(), position)
+        dao.seed(
+            InsightAdviceEntity(
+                symbol = "ETHUSDT",
+                advice = "{not json",
+                position = "",
+                savedAt = System.currentTimeMillis(),
+            ),
+        )
+
+        val all = repository.observeAll().first()
+
+        // 一行坏数据不该让整个列表丢掉研判标识。
+        assertEquals(setOf("BTCUSDT"), all.keys)
     }
 }

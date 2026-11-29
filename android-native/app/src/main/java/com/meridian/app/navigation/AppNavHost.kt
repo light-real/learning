@@ -41,7 +41,7 @@ import com.meridian.app.feature.chart.ChartScreen
 import com.meridian.app.feature.history.HistoryScreen
 import com.meridian.app.feature.market.MarketScreen
 import com.meridian.app.feature.positions.PositionsScreen
-import com.meridian.app.feature.profile.ProfileScreen
+import com.meridian.app.feature.settings.SettingsScreen
 import com.meridian.app.feature.ashare.AShareTradeScreen
 import com.meridian.app.feature.trade.TradeScreen
 import com.meridian.app.ui.LocalAppContainer
@@ -50,7 +50,7 @@ object Routes {
     const val MARKET = "market"
     const val POSITIONS = "positions"
     const val HISTORY = "history"
-    const val PROFILE = "profile"
+    const val SETTINGS = "settings"
     const val TRADE = "trade/{symbol}"
     const val A_SHARE_TRADE = "a-share-trade/{symbol}"
     const val CHART = "chart/{symbol}"
@@ -74,7 +74,7 @@ private val bottomItems = listOf(
     BottomItem(Routes.MARKET, "行情"),
     BottomItem(Routes.POSITIONS, "持仓"),
     BottomItem(Routes.HISTORY, "记录"),
-    BottomItem(Routes.PROFILE, "我的"),
+    BottomItem(Routes.SETTINGS, "设置"),
 )
 
 /**
@@ -215,8 +215,8 @@ fun AppRoot() {
             composable(Routes.TRADE_HISTORY) {
                 HistoryScreen(onBack = { navController.popBackStack() })
             }
-            composable(Routes.PROFILE) {
-                ProfileScreen()
+            composable(Routes.SETTINGS) {
+                SettingsScreen()
             }
             composable(
                 route = Routes.TRADE,

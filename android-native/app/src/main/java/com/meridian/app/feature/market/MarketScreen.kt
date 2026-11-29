@@ -26,12 +26,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,7 +63,6 @@ import com.meridian.app.core.designsystem.CsErrorState
 import com.meridian.app.core.designsystem.CsLoading
 import com.meridian.app.core.designsystem.CsSearchField
 import com.meridian.app.core.designsystem.CsToast
-import com.meridian.app.core.designsystem.CsTopBar
 import com.meridian.app.core.designsystem.FlashPriceText
 import com.meridian.app.core.data.insight.InsightKind
 import com.meridian.app.core.data.insight.TradeAdvice
@@ -80,6 +80,7 @@ import com.meridian.app.ui.LocalAppContainer
 import com.meridian.app.ui.appViewModelFactory
 import java.math.BigDecimal
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MarketScreen(
     onOpenTrade: (String) -> Unit,
@@ -197,6 +198,7 @@ fun MarketScreen(
                 onDismiss = viewModel::consumeNotice,
             )
         },
+        // 不在顶栏放标题和刷新：标题和底部导航重复，刷新改成下拉。
         topBar = {
             if (searchActive) {
                 MarketSearchTopBar(
@@ -220,224 +222,269 @@ fun MarketScreen(
                         "搜索 A 股代码 / 名称"
                     },
                 )
-            } else {
-                CsTopBar(
-                    title = "行情",
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                if (marketTab == 0) {
-                                    viewModel.refresh()
-                                } else {
-                                    aShareViewModel.refresh()
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "刷新",
-                                tint = CsColors.TextSecondary,
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (marketTab == 0) {
-                                    viewModel.toggleSearch()
-                                } else {
-                                    aShareSearchVisible = true
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = "搜索",
-                                tint = CsColors.TextSecondary,
-                            )
-                        }
-                    },
-                )
             }
         },
     ) { padding ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = if (marketTab == 0) state.refreshing else aShareState.refreshing,
+            onRefresh = {
+                if (marketTab == 0) viewModel.refresh() else aShareViewModel.refresh()
+            },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(padding)
+                // 没有顶栏了，edge-to-edge 下要自己让开状态栏；
+                // 搜索顶栏自带状态栏留白，那时不能再加一次。
+                .then(if (searchActive) Modifier else Modifier.statusBarsPadding()),
         ) {
-            if (!searchActive) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MarketTab("合约", selected = marketTab == 0) { marketTab = 0 }
-                        Spacer(modifier = Modifier.width(18.dp))
-                        MarketTab("A 股", selected = marketTab == 1) { marketTab = 1 }
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        if (marketTab == 0) {
-                            CsChip(
-                                text = "自选 ${state.favorites.size}",
-                                selected = state.tab == 0,
-                                onClick = { viewModel.switchTab(0) },
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            CsChip(
-                                text = "全部 ${state.symbols.size}",
-                                selected = state.tab == 1,
-                                onClick = { viewModel.switchTab(1) },
-                            )
-                        } else if (aShareState.query.isBlank()) {
-                            CsChip(
-                                text = "自选 ${aShareState.favorites.size}",
-                                selected = aShareState.tab == 0,
-                                onClick = { aShareViewModel.setTab(0) },
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            CsChip(
-                                text = "涨幅榜",
-                                selected = aShareState.tab == 1,
-                                onClick = { aShareViewModel.setTab(1) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (searchActive && searchQuery.isBlank() && searchHistory.isNotEmpty()) {
-                item(key = "search-history") {
-                    SearchHistorySection(
-                        history = searchHistory,
-                        onSelect = { term ->
-                            if (marketTab == 0) {
-                                viewModel.onQueryChange(term)
-                            } else {
-                                aShareViewModel.setQuery(term)
-                            }
-                        },
-                        onClear = {
-                            if (marketTab == 0) {
-                                viewModel.clearSearchHistory()
-                            } else {
-                                aShareViewModel.clearSearchHistory()
-                            }
-                        },
-                    )
-                }
-            }
-
-            if (marketTab == 0) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                // 行间距压到 4dp；区块（Hero、分类筛选等）自己加上内边距拉开，避免整片松散。
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 if (!searchActive) {
-                    item { MarketHero(state) }
-                    if (state.tab == 1) {
-                        item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MarketTab("合约", selected = marketTab == 0) { marketTab = 0 }
+                            Spacer(modifier = Modifier.width(18.dp))
+                            MarketTab("A 股", selected = marketTab == 1) { marketTab = 1 }
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            if (marketTab == 0) {
+                                CsChip(
+                                    text = "自选 ${state.favorites.size}",
+                                    selected = state.tab == 0,
+                                    onClick = { viewModel.switchTab(0) },
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                CsChip(
+                                    text = "全部 ${state.symbols.size}",
+                                    selected = state.tab == 1,
+                                    onClick = { viewModel.switchTab(1) },
+                                )
+                            } else if (aShareState.query.isBlank()) {
+                                CsChip(
+                                    text = "自选 ${aShareState.favorites.size}",
+                                    selected = aShareState.tab == 0,
+                                    onClick = { aShareViewModel.setTab(0) },
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                CsChip(
+                                    text = "涨幅榜",
+                                    selected = aShareState.tab == 1,
+                                    onClick = { aShareViewModel.setTab(1) },
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            // 搜索入口放在这里，和 tab、筛选胶囊同一行，顶部不再单独占一条。
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(CsColors.SurfaceVariant)
+                                    .border(1.dp, CsColors.Border, RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        if (marketTab == 0) {
+                                            viewModel.toggleSearch()
+                                        } else {
+                                            aShareSearchVisible = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
                             ) {
-                                MarketCategoryFilter.entries.forEach { filter ->
-                                    CsChip(
-                                        text = filter.label,
-                                        selected = state.categoryFilter == filter,
-                                        onClick = { viewModel.setCategoryFilter(filter) },
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = "搜索",
+                                    tint = CsColors.TextSecondary,
+                                    modifier = Modifier.size(17.dp),
+                                )
                             }
                         }
                     }
                 }
 
-                when {
-                    state.loading && state.display.isEmpty() -> item { CsLoading() }
-                    state.error != null && state.display.isEmpty() -> item {
-                        CsErrorState(
-                            message = state.error.orEmpty(),
-                            onRetry = viewModel::refresh,
-                        )
-                    }
-                    state.display.isEmpty() -> item {
-                        CsEmptyState(
-                            title = when {
-                                state.query.isNotBlank() -> "没有找到相关币种"
-                                state.tab == 0 -> "暂无自选"
-                                state.categoryFilter != MarketCategoryFilter.ALL ->
-                                    "该分类暂无合约"
-                                else -> "暂无行情"
+                if (searchActive && searchQuery.isBlank() && searchHistory.isNotEmpty()) {
+                    item(key = "search-history") {
+                        SearchHistorySection(
+                            history = searchHistory,
+                            onSelect = { term ->
+                                if (marketTab == 0) {
+                                    viewModel.onQueryChange(term)
+                                } else {
+                                    aShareViewModel.setQuery(term)
+                                }
                             },
-                            hint = when {
-                                state.query.isNotBlank() -> "换个币种名或交易对试试"
-                                state.tab == 0 -> "切换到「全部」，点击右侧星标添加自选"
-                                state.categoryFilter != MarketCategoryFilter.ALL ->
-                                    "切回「全部」查看所有合约"
-                                else -> null
+                            onClear = {
+                                if (marketTab == 0) {
+                                    viewModel.clearSearchHistory()
+                                } else {
+                                    aShareViewModel.clearSearchHistory()
+                                }
                             },
                         )
-                    }
-                    else -> items(state.display, key = { it.info.symbol }) { row ->
-                        MarketCoinRow(
-                            row = row,
-                            onClick = {
-                                if (state.query.isNotBlank()) viewModel.recordSearch(state.query)
-                                onOpenTrade(row.info.symbol)
-                            },
-                            onToggleFavorite = { viewModel.toggleFavorite(row.info.symbol) },
-                            showAdvice = state.tab == 0 &&
-                                state.query.isBlank() &&
-                                row.info.category.insightKind() != null,
-                            advice = insight.adviceCache[row.info.symbol],
-                            onOpenAdvice = { openContractInsight(row) },
-                        )
-                    }
-                }
-            } else {
-                if (!searchActive) {
-                    aSharePositions?.let { positions ->
-                        item { AShareMarketHero(positions) }
                     }
                 }
 
-                when {
-                    aShareState.loading && aShareState.display.isEmpty() -> item { CsLoading() }
-                    aShareState.error != null && aShareState.display.isEmpty() -> item {
-                        CsErrorState(
-                            message = aShareState.error.orEmpty(),
-                            onRetry = aShareViewModel::refresh,
-                        )
-                    }
-                    aShareState.display.isEmpty() -> item {
-                        CsEmptyState(
-                            title = when {
-                                aShareState.query.isNotBlank() -> "没有找到相关股票"
-                                aShareState.tab == 0 -> "暂无自选"
-                                else -> "暂无 A 股行情"
-                            },
-                            hint = when {
-                                aShareState.query.isNotBlank() -> "换个代码或名称试试"
-                                aShareState.tab == 0 -> "点右侧星标添加自选"
-                                else -> "检查网络后点右上角刷新"
-                            },
-                        )
-                    }
-                    else -> items(aShareState.display, key = { it.symbol }) { stock ->
-                        AShareStockRow(
-                            stock = stock,
-                            favorite = aShareState.favorites.contains(stock.symbol),
-                            onClick = {
-                                if (aShareState.query.isNotBlank()) {
-                                    aShareViewModel.recordSearch(aShareState.query)
+                if (marketTab == 0) {
+                    if (!searchActive) {
+                        // 行间距只有 4dp，资产卡单独补一点下边距和列表分开。
+                        item {
+                            Column {
+                                MarketHero(state)
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
+                        }
+                        if (state.tab == 1) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    MarketCategoryFilter.entries.forEach { filter ->
+                                        CsChip(
+                                            text = filter.label,
+                                            selected = state.categoryFilter == filter,
+                                            onClick = { viewModel.setCategoryFilter(filter) },
+                                        )
+                                    }
                                 }
-                                onOpenAShareTrade(stock.symbol)
-                            },
-                            onToggleFavorite = { aShareViewModel.toggleFavorite(stock.symbol) },
-                            showAdvice = aShareState.tab == 0 && aShareState.query.isBlank(),
-                            advice = insight.adviceCache[stock.symbol],
-                            onOpenAdvice = { openAShareInsight(stock) },
-                        )
+                            }
+                        }
+                    }
+
+                    when {
+                        state.loading && state.display.isEmpty() -> item { CsLoading() }
+                        state.error != null && state.display.isEmpty() -> item {
+                            CsErrorState(
+                                message = state.error.orEmpty(),
+                                onRetry = viewModel::refresh,
+                            )
+                        }
+                        state.display.isEmpty() -> item {
+                            CsEmptyState(
+                                title = when {
+                                    state.query.isNotBlank() -> "没有找到相关币种"
+                                    state.tab == 0 -> "暂无自选"
+                                    state.categoryFilter != MarketCategoryFilter.ALL ->
+                                        "该分类暂无合约"
+                                    else -> "暂无行情"
+                                },
+                                hint = when {
+                                    state.query.isNotBlank() -> "换个币种名或交易对试试"
+                                    state.tab == 0 -> "切换到「全部」，点击右侧星标添加自选"
+                                    state.categoryFilter != MarketCategoryFilter.ALL ->
+                                        "切回「全部」查看所有合约"
+                                    else -> null
+                                },
+                            )
+                        }
+                        else -> items(state.display, key = { it.info.symbol }) { row ->
+                            // 这一行本身有没有研判：外汇没有，其余合约都有。
+                            // 左滑只跟着这个条件走——「全部」里也能滑，不要求先加自选。
+                            val hasInsight = row.info.category.insightKind() != null
+                            // 胶囊仍只在自选 tab 且没搜索时显示，和原来一致。
+                            val showAdvice = state.tab == 0 &&
+                                state.query.isBlank() &&
+                                hasInsight
+                            MarketSwipeRow(
+                                onInsight = if (hasInsight) {
+                                    { openContractInsight(row) }
+                                } else {
+                                    null
+                                },
+                                // 右滑取消收藏只对已收藏的币有意义；没收藏时右滑无动作，
+                                // 避免滑出一个「取消自选」却把币加进自选的歧义。
+                                onUnfavorite = if (row.favorite) {
+                                    { viewModel.removeFavorite(row.info.symbol) }
+                                } else {
+                                    null
+                                },
+                            ) {
+                                MarketCoinRow(
+                                    row = row,
+                                    onClick = {
+                                        if (state.query.isNotBlank()) {
+                                            viewModel.recordSearch(state.query)
+                                        }
+                                        onOpenTrade(row.info.symbol)
+                                    },
+                                    onToggleFavorite = { viewModel.toggleFavorite(row.info.symbol) },
+                                    showAdvice = showAdvice,
+                                    advice = insight.adviceCache[cacheKey(row.info.symbol)],
+                                    onOpenAdvice = { openContractInsight(row) },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    if (!searchActive) {
+                        aSharePositions?.let { positions ->
+                            item { AShareMarketHero(positions) }
+                        }
+                    }
+
+                    when {
+                        aShareState.loading && aShareState.display.isEmpty() -> item { CsLoading() }
+                        aShareState.error != null && aShareState.display.isEmpty() -> item {
+                            CsErrorState(
+                                message = aShareState.error.orEmpty(),
+                                onRetry = aShareViewModel::refresh,
+                            )
+                        }
+                        aShareState.display.isEmpty() -> item {
+                            CsEmptyState(
+                                title = when {
+                                    aShareState.query.isNotBlank() -> "没有找到相关股票"
+                                    aShareState.tab == 0 -> "暂无自选"
+                                    else -> "暂无 A 股行情"
+                                },
+                                hint = when {
+                                    aShareState.query.isNotBlank() -> "换个代码或名称试试"
+                                    aShareState.tab == 0 -> "点右侧星标添加自选"
+                                    else -> "下拉可以重新加载"
+                                },
+                            )
+                        }
+                        else -> items(aShareState.display, key = { it.symbol }) { stock ->
+                            // A 股每只票都有资讯研判，左滑在涨幅榜、搜索结果里也能用。
+                            val showAdvice = aShareState.tab == 0 && aShareState.query.isBlank()
+                            val favorite = aShareState.favorites.contains(stock.symbol)
+                            MarketSwipeRow(
+                                onInsight = { openAShareInsight(stock) },
+                                onUnfavorite = if (favorite) {
+                                    { aShareViewModel.removeFavorite(stock.symbol) }
+                                } else {
+                                    null
+                                },
+                            ) {
+                                AShareStockRow(
+                                    stock = stock,
+                                    favorite = favorite,
+                                    onClick = {
+                                        if (aShareState.query.isNotBlank()) {
+                                            aShareViewModel.recordSearch(aShareState.query)
+                                        }
+                                        onOpenAShareTrade(stock.symbol)
+                                    },
+                                    onToggleFavorite = {
+                                        aShareViewModel.toggleFavorite(stock.symbol)
+                                    },
+                                    showAdvice = showAdvice,
+                                    advice = insight.adviceCache[cacheKey(stock.symbol)],
+                                    onOpenAdvice = { openAShareInsight(stock) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -452,6 +499,12 @@ fun MarketScreen(
             onRetryNews = insightViewModel::retryNews,
             onApplyPlan = insightViewModel::applyPlan,
             onDismissNotice = insightViewModel::clearApplyNotice,
+            // 合约有实时标记价；A 股没有进中枢，退回打开时的快照价。
+            livePrice = if (insight.kind == InsightKind.ASHARE) {
+                null
+            } else {
+                state.marks[insight.symbol]
+            },
         )
     }
 }
@@ -592,7 +645,7 @@ private fun AShareStockRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -744,7 +797,7 @@ private fun MarketCoinRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -784,11 +837,16 @@ private fun MarketCoinRow(
                 Text(text = "--", color = CsColors.TextFaint, fontSize = 11.sp)
             }
         }
-        IconButton(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onToggleFavorite()
-            },
+        // 用 32dp 的点击区替代 IconButton：IconButton 自带 48dp 最小触控尺寸，会把整行撑高。
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleFavorite()
+                },
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = if (row.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,

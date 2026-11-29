@@ -81,3 +81,24 @@ fun formatYearMonth(millis: Long): String = Instant.ofEpochMilli(millis)
 fun formatDateTime(millis: Long): String = formatDate(millis) + " " + formatHourMinute(millis)
 
 fun formatFullTime(millis: Long): String = formatTime(millis, "yyyy-MM-dd HH:mm:ss")
+
+/**
+ * 相对时间：刚刚 / 12 分钟前 / 3 小时前 / 2 天前，超过一周退回具体日期。
+ *
+ * 资讯列表里判断「这条还有没有时效性」靠的是相对距离，
+ * 一眼看到「3 小时前」比换算「11-29 08:30 是几点」快得多。
+ * [now] 可注入，方便测试。
+ */
+fun formatRelativeTime(millis: Long, now: Long = System.currentTimeMillis()): String {
+    if (millis <= 0L) return ""
+    val diff = now - millis
+    // 未来时间（时钟偏差）按「刚刚」处理，避免出现「-5 分钟前」。
+    if (diff < 60_000L) return "刚刚"
+    val minutes = diff / 60_000L
+    if (minutes < 60L) return "${minutes} 分钟前"
+    val hours = minutes / 60L
+    if (hours < 24L) return "${hours} 小时前"
+    val days = hours / 24L
+    if (days < 7L) return "${days} 天前"
+    return formatMonthDay(millis)
+}
